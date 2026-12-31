@@ -294,6 +294,7 @@ export function useMeetings() {
                 ...m.data,
                 segments,
                 names: {},
+                notes: m.data.notes && { ...m.data.notes, outdated: true },
                 durationMs: result.duration_ms,
                 issue: undefined,
               },
@@ -361,6 +362,10 @@ export function useMeetings() {
     start,
     stop,
     edit,
+    async saveNotes(notes: Meeting['data']['notes']) {
+      if (!current || locked) throw Error('Toplantı kayda hazır değil.');
+      put(await store.save({ ...current, data: { ...current.data, notes } }));
+    },
     rename,
     transcribe,
     remove,

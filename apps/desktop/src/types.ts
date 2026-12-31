@@ -56,6 +56,13 @@ export interface MeetingData {
   segments: RecordingTranscriptSegment[];
   names: Record<string, string>;
   issue?: string;
+  notes?: {
+    text: string;
+    provider: string;
+    model: string;
+    createdAt: string;
+    outdated?: boolean;
+  };
   favorite?: boolean;
   tags?: string[];
 }

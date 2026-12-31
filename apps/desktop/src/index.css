@@ -753,3 +753,89 @@ button.star:hover:enabled {
   background: var(--accent);
   color: white;
 }
+
+.notesDialog {
+  width: min(590px, 92vw);
+  max-height: 88vh;
+  overflow-y: auto;
+}
+.notesDialog > *,
+.notesDialog form > * {
+  flex-shrink: 0;
+}
+.notesDialog h2 {
+  padding-right: 35px;
+}
+.notesDialog .row label {
+  flex: 1;
+  min-width: 0;
+}
+.notesDialog textarea,
+.notesDialog select {
+  margin-top: 8px;
+  line-height: 1.5;
+}
+.notesDialog textarea {
+  resize: vertical;
+}
+.notesDialog p,
+.providerRow small {
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.noteTabs button[aria-pressed='true'],
+button.noteAction {
+  background: var(--soft);
+  color: var(--accent);
+  border-color: transparent;
+}
+.providerRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.providerRow span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.providerRow small {
+  display: block;
+  margin-top: 4px;
+}
+.noteInfo,
+.noteBody {
+  background: #f7f8fc;
+  border-radius: 12px;
+  padding: 14px;
+  overflow-wrap: anywhere;
+  line-height: 1.6;
+}
+.noteBody {
+  white-space: pre-wrap;
+  max-height: 48vh;
+  overflow: auto;
+  user-select: text;
+}
+
+.notesDialog .providerForm {
+  margin: 0;
+  gap: 12px;
+}
+.providerForm > input,
+.notesDialog .providerForm > select {
+  margin-top: 0;
+}
+.providerForm .providerRow strong {
+  margin-right: auto;
+}
+.providerForm .row label:last-child {
+  flex: 1.7;
+}
+.providerForm .noteInfo {
+  color: #176848;
+  background: #edf9f3;
+  padding: 9px 12px;
+}

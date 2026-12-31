@@ -1,3 +1,4 @@
+pub mod notes;
 use rusqlite::{params, Connection};
 use serde::Serialize;
 use serde_json::Value;
@@ -42,6 +43,7 @@ impl Archive {
         UPDATE meetings SET state='interrupted' WHERE state='live';",
         )
         .map_err(error)?;
+        notes::init(&db)?;
         Ok(Self {
             db: Mutex::new(db),
             recordings,

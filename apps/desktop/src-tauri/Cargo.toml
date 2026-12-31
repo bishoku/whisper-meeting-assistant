@@ -1,6 +1,6 @@
 [package]
 name = "whisper-meeting-assistant"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 
 [lib]
@@ -19,6 +19,7 @@ rubato = "0.16"
 log = "0.4"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+reqwest = { version = "0.12", features = ["json"] }
 rusqlite = "0.37"
 uuid = {version="1",features= ["v4"] }
 
@@ -36,4 +37,5 @@ full = ["diarization", "screencapturekit"]
 
 
 [target.'cfg(target_os = "macos")'.dependencies]
+security-framework = "3.7"
 objc2-app-kit = { version = "0.3.2", default-features = false, features = ["NSRunningApplication", "NSWorkspace"] }

@@ -5025,15 +5025,17 @@ dependencies = [
 
 [[package]]
 name = "whisper-meeting-assistant"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "cpal",
  "flate2",
  "hound",
  "log",
  "objc2-app-kit",
+ "reqwest 0.12.28",
  "rubato",
  "rusqlite",
+ "security-framework",
  "serde",
  "serde_json",
  "tauri",

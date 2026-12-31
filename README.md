@@ -39,11 +39,18 @@
 
 Use the arm64 DMG for Apple Silicon running macOS 15 or later. Drag Whisper Meeting Assistant to Applications, open it and select an audio source. Allow microphone access for your voice, Screen & System Audio Recording for app audio, or both for a combined meeting. If macOS asks you to reopen the app, do so. Select the target app before starting an app recording.
 
-The app includes the Turkish TinyASR model, internal VAD and Sortformer. No separate model download, Hugging Face login, API key or developer tools are needed.
+The app includes the Turkish TinyASR model, internal VAD and Sortformer. Transcription requires no separate model download, login, API key or developer tools.
+
+### Optional meeting notes
+
+1. Open **Ayarlar → Toplantı notları → Sağlayıcı ekle**. Choose OpenAI with an API key and model ID, or an OpenAI-compatible Chat Completions server. Use an HTTPS API base such as `https://llm.example.org/v1` or a loopback URL such as `http://localhost:11434/v1`. Authentication is optional for custom servers. Keys are stored in macOS Keychain. To change a server address, add a new provider. **Modelleri getir** queries `GET /models` under the API base. Choose a chat model or use **Elle gir** even if the list is available. **Bağlantıyı test et** sends a short, potentially billable Chat Completions request without meeting data. Neither action saves credentials.
+2. Save a shared system instruction or keep the Turkish default. Open a completed meeting and select **Toplantıyı özetle**. Check the destination, pick a provider and edit the meeting-specific instruction.
+3. **Özet oluştur** sends both instructions and the full timestamped transcript with speaker names to that provider in one request. Its context limit, data handling and usage charges apply. Audio, tags and previous notes are excluded.
+4. Review and edit the draft. **Toplantıya kaydet** stores one note in the local meeting record. Closing the preview discards the draft. Reopen **Toplantı notları** to read, replace or delete the saved note, even after removing a provider.
 
 ## Key Features
 
-- 🔒 **100% Private & Offline:** Zero telemetry, no cloud APIs. Your meeting audio and transcripts never leave your machine.
+- 🔒 **Offline transcription.** Audio processing and speaker separation run locally. Only explicit requests for optional meeting notes send transcript text to your selected LLM.
 - ⚡ **Bundled Turkish speech recognition** with TinyASR for live and recorded audio.
 - 👥 **Smart Speaker Diarization:** NVIDIA Streaming Sortformer 4spk v2.1 separates up to four speakers in the system audio. Names and merges are local to each meeting.
 - 🔇 **Built-in speech detection.** TinyASR uses its bundled Silero VAD for both live and recorded audio. The desktop app passes audio directly to TinyASR without an additional volume gate.
@@ -51,7 +58,7 @@ The app includes the Turkish TinyASR model, internal VAD and Sortformer. No sepa
 - 🎙️ **Live transcription with optional audio.** Choose an app, the microphone, or both. Start once with an optional title. Audio retention defaults to off. Enable it to keep a local 16 kHz WAV alongside live text and reprocess it later.
 - 📂 **Meeting archive.** Find meetings by title, speaker name or phrase. Jump to matching lines and export Markdown, TXT, SRT or JSON. The desktop app saves meetings in `meetings.sqlite3` under its app data directory. Deleting a meeting removes its attached audio. Audio can also be deleted separately. Exports remain untouched.
 - **Favorites, tags and playback.** Star a meeting or add comma-separated tags in its details. Combine these filters with transcript search. When a recording is available, click any timestamp to listen from that point. Playback reads four-second chunks from the local WAV.
-- **Upgrade note.** This release starts with an empty archive and clears the old WebView meeting list. Export important transcripts before upgrading. Legacy WAV files are not imported or automatically purged.
+- **Upgrade note.** Upgrades from v0.2.0 preserve the SQLite archive. Upgrades from v0.1.0 start with an empty archive and clear the old WebView meeting list. Export important transcripts before upgrading. Legacy WAV files are not imported or automatically purged.
 
 ---
 

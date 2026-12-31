@@ -1,4 +1,5 @@
 mod meetings;
+use meetings::notes;
 mod tiny;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -158,7 +159,7 @@ pub fn run() {
             Ok(())
         })
         .manage(AudioCaptureState::default())
-        .invoke_handler(tauri::generate_handler![meetings::audio_chunk, meetings::create_meeting, meetings::save_meeting, meetings::list_meetings, meetings::delete_meeting, start_capture, stop_capture, running_audio_apps, open_capture_settings, tiny::load_meeting_models])
+        .invoke_handler(tauri::generate_handler![notes::note_settings, notes::list_note_models, notes::test_note_provider, notes::save_note_prompt, notes::save_note_provider, notes::delete_note_provider, notes::generate_notes, meetings::audio_chunk, meetings::create_meeting, meetings::save_meeting, meetings::list_meetings, meetings::delete_meeting, start_capture, stop_capture, running_audio_apps, open_capture_settings, tiny::load_meeting_models])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }

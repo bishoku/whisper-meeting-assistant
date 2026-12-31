@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag (e.g. v0.2.0)'
+        description: 'Release tag (e.g. v0.3.0)'
         required: true
-        default: 'v0.2.0'
+        default: 'v0.3.0'
       publish_sdks:
         description: 'Also publish the Rust and React SDKs to their registries'
         type: boolean
@@ -101,15 +101,15 @@ jobs:
           fail_on_unmatched_files: true
           body: |
             ## What's new
-            - Live Turkish transcription, optional local audio and up to four remote speakers.
-            - A light meeting library with search, favorites, tags and timestamp playback.
-            - Delete a meeting with its audio or remove only the recording.
+            - Generate optional notes from a completed transcript with OpenAI or a compatible server.
+            - Configure multiple providers, store API keys in macOS Keychain and customize both prompts.
+            - Review and edit a draft before saving it with the meeting. Existing v0.2.0 archives are preserved.
 
             **Before upgrading from v0.1.0**, export any transcripts you want to keep. The new SQLite archive starts empty and clears the legacy transcript list. Existing WAV files are not imported.
 
             macOS 15+ · Apple Silicon. Open the DMG, drag the app to Applications, then launch it.
             Allow microphone access for your voice and Screen & System Audio Recording for app audio.
-            TinyASR, voice detection and Sortformer are included. No model setup or account required.
+            TinyASR, voice detection and Sortformer are included. No account is required for offline transcription. Generating notes sends the transcript to your selected provider.
           files: |
             release-artifacts/Whisper-Meeting-Assistant-arm64.dmg
             release-artifacts/Whisper-Meeting-Assistant.app.tar.gz

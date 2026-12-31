@@ -161,7 +161,7 @@ export function Setup({
       </fieldset>
       <div className="privacy">
         <ShieldCheck />
-        Ses ve metin cihazında işlenir.
+        Yazıya dökme bu Mac’te çalışır.
       </div>
     </form>
   );
@@ -171,7 +171,6 @@ export function Settings({ c, close }: { c: Config; close: () => void }) {
   const [enabled, toggle] = useState(c.diarizationEnabled);
   return (
     <>
-      <h2>Ayarlar</h2>
       <p>Türkçe · TinyASR</p>
       <label>
         Özel kelimeler

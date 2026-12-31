@@ -11,12 +11,14 @@ import {
   RefreshCw,
   FileText,
   AudioLines,
+  NotebookText,
 } from 'lucide-react';
 import { useMeetings } from './hooks/useMeetings';
 import { useTauriWhisper } from './hooks/useTauriWhisper';
 import { Player, PlayerHandle } from './components/Player';
 import { Favorite, Tags } from './components/Organize';
 import { Catalog, date } from './components/Catalog';
+import { NoteSettings, MeetingNotes } from './components/Notes';
 import { Setup, Settings } from './components/Setup';
 import {
   speaker,
@@ -41,6 +43,8 @@ type Mode =
   | 'title'
   | 'speaker'
   | 'settings'
+  | 'llm'
+  | 'notes'
   | 'export'
   | 'retry'
   | '';
@@ -85,8 +89,10 @@ export default function App() {
     open('speaker');
   };
   useEffect(() => {
-    if (mode) box.current?.showModal();
-    else box.current?.close();
+    if (mode) {
+      box.current?.showModal();
+      box.current?.scrollTo(0, 0);
+    } else box.current?.close();
   }, [mode]);
   useEffect(() => {
     if (h.live && follow.current && feed.current)
@@ -156,7 +162,7 @@ export default function App() {
             >
               <i />
               {c.isModelLoaded
-                ? 'Model hazır'
+                ? 'Model hazır · Ayarlar'
                 : c.isLoading
                   ? 'Hazırlanıyor…'
                   : 'Ayarları aç'}
@@ -228,6 +234,16 @@ export default function App() {
               )}
               {!h.live && (
                 <div className="row actions">
+                  {(d.notes || (!!d.segments.length && !m.interrupted)) && (
+                    <button
+                      className="noteAction"
+                      disabled={h.locked || m.deletionPending}
+                      onClick={() => open('notes')}
+                    >
+                      <NotebookText />
+                      {d.notes ? 'Toplantı notları' : 'Toplantıyı özetle'}
+                    </button>
+                  )}
                   <button
                     disabled={!d.segments.length}
                     onClick={() => open('export')}
@@ -356,10 +372,49 @@ export default function App() {
           </div>
         )}
       </main>
-      <dialog ref={box} onCancel={close}>
+      <dialog
+        className={
+          ['settings', 'llm', 'notes'].includes(mode) ? 'notesDialog' : ''
+        }
+        ref={box}
+        onCancel={close}
+      >
         <button className="x" onClick={close} aria-label="Kapat">
           <X />
         </button>
+        {(mode === 'settings' || mode === 'llm') && (
+          <>
+            <h2>Ayarlar</h2>
+            <div className="row noteTabs">
+              <button
+                aria-pressed={mode === 'settings'}
+                onClick={() => open('settings')}
+              >
+                Transkript
+              </button>
+              <button aria-pressed={mode === 'llm'} onClick={() => open('llm')}>
+                Toplantı notları
+              </button>
+            </div>
+          </>
+        )}
+        {mode === 'llm' && (
+          <NoteSettings
+            back={
+              m && d?.segments.length && !m.interrupted
+                ? () => open('notes')
+                : undefined
+            }
+          />
+        )}
+        {mode === 'notes' && m && (
+          <MeetingNotes
+            key={m.id}
+            meeting={m}
+            save={h.saveNotes}
+            configure={() => open('llm')}
+          />
+        )}
         {mode === 'settings' && <Settings c={c} close={close} />}
         {(mode === 'all' || mode === 'audio' || mode === 'delete') && (
           <>

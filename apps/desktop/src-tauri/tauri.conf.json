@@ -1,6 +1,6 @@
 {
   "productName": "Whisper Meeting Assistant",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "identifier": "com.bishokudev.meetingassistant",
   "build": {
     "beforeDevCommand": "npm run prepare:models && npm run dev",
