@@ -1,0 +1,4 @@
+Licensed by NVIDIA Corporation under the NVIDIA Open Model License
+
+These ONNX files are conversions of the model nvidia/diar_streaming_sortformer_4spk-v2.1
+(revision cd03eee90fbec18297ac31b8c21546e596b7f71c), converted by ber2minsin.

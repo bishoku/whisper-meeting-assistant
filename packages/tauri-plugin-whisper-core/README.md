@@ -1,6 +1,6 @@
 # tauri-plugin-whisper-core
 
-High-performance, offline Speech-to-Text, Silero Voice Activity Detection (VAD), and Pyannote Speaker Diarization plugin for Tauri v2 powered by [whisper.cpp](https://github.com/ggerganov/whisper.cpp) and ONNX Runtime.
+High-performance, offline Speech-to-Text, Silero Voice Activity Detection (VAD), and Sortformer Speaker Diarization plugin for Tauri v2 powered by [whisper.cpp](https://github.com/ggerganov/whisper.cpp) and ONNX Runtime.
 
 Part of the [Whisper Meeting Assistant](https://github.com/bishoku/whisper-meeting-assistant) project.
 
@@ -13,7 +13,7 @@ Part of the [Whisper Meeting Assistant](https://github.com/bishoku/whisper-meeti
 
 - **Offline Speech-to-Text:** Real-time and batch transcription via `whisper-rs` (whisper.cpp) with Apple Metal and NVIDIA CUDA acceleration.
 - **Silero VAD:** Pre-filter silence and noise to prevent Whisper hallucinations and optimize CPU/GPU utilization.
-- **Pyannote Speaker Diarization:** Multi-speaker segmentation, speaker embeddings, voice profiles, and speaker renaming/merging.
+- **Sortformer Speaker Diarization:** Up to four distinct system-audio speakers per meeting.
 - **macOS System Audio:** ScreenCaptureKit loopback capture for transcribing Zoom, Google Meet, and Microsoft Teams meetings.
 - **Record-then-Transcribe:** Stream audio directly to 16 kHz WAV files and run high-accuracy multi-speaker offline transcription.
 
@@ -36,7 +36,7 @@ tauri-plugin-whisper-core = { version = "0.1", features = ["full", "metal"] }
 | `metal` | Apple Silicon GPU acceleration via Metal |
 | `cuda` | NVIDIA GPU acceleration via CUDA |
 | `vad` | Silero Voice Activity Detection via ONNX Runtime |
-| `diarization` | Pyannote speaker segmentation and embedding pipeline |
+| `diarization` | Sortformer streaming and offline speaker separation |
 | `screencapturekit` | macOS ScreenCaptureKit system audio loopback capture |
 | `full` | Enables `whisper`, `metal`, `diarization`, `vad`, and `screencapturekit` |
 
@@ -80,12 +80,12 @@ npm install tauri-plugin-whisper-react @tauri-apps/api
 import { useWhisper, useDiarization } from 'tauri-plugin-whisper-react';
 
 export function MeetingRecorder() {
-  const { isRunning, startStream, stopStream, segments, partialText } = useWhisper();
-  const { voiceProfiles, renameVoiceProfile } = useDiarization();
+  const { isRunning, start, stop, segments, partialText } = useWhisper();
+  const { load } = useDiarization();
 
   return (
     <div>
-      <button onClick={() => isRunning ? stopStream() : startStream()}>
+      <button onClick={() => isRunning ? stop() : load().then(() => start())}>
         {isRunning ? 'Stop' : 'Start'}
       </button>
       <p>{partialText}</p>

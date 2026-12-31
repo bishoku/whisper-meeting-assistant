@@ -21,18 +21,8 @@ export interface DiarizedResultPayload {
 }
 
 export interface PartialResultPayload {
+  channel?: AudioChannel;
   text: string;
-}
-
-export interface DownloadedWhisperModel {
-  id: string;
-  path: string;
-}
-
-export interface DownloadedModelsInfo {
-  whisper_models: DownloadedWhisperModel[];
-  vad_model_path: string | null;
-  diarization_model_dir: string | null;
 }
 
 export interface CapturableApp {
@@ -42,19 +32,6 @@ export interface CapturableApp {
 }
 
 export type AudioSource = 'mic' | 'sck' | 'both';
-export type BackendType = 'whisper';
-export type LanguageMode = 'auto' | 'tr' | 'en';
-export type LatencyMode = 'balanced' | 'low_latency';
-
-/** Whether the user wants live STT or disk-record-then-transcribe. */
-export type RecordingMode = 'live' | 'record';
-
-export interface RecordingInfo {
-  path: string;
-  duration_ms: number;
-  size_bytes: number;
-  created_at: number;
-}
 
 export interface RecordingTranscriptSegment {
   speaker_id: string;
@@ -70,29 +47,24 @@ export interface RecordingTranscript {
   num_speakers: number;
 }
 
-export interface MeetingSpeaker {
-  id: string;          // e.g. "Sen", "speaker_0", "Katılımcı"
-  displayName: string; // e.g. "Ahmet", "Sen", etc.
-  channel: AudioChannel;
-  color: string;
-  isYou: boolean;
-  totalWords: number;
-  lastActiveMs: number;
-}
-
-export interface SavedMeeting {
-  id: string;
+export interface MeetingData {
   title: string;
-  createdAt: string; // ISO date string
+  createdAt: string;
   durationMs: number;
-  segments: {
-    speaker_id: string;
-    text: string;
-    start_ms: number;
-    end_ms: number;
-    channel?: AudioChannel;
-  }[];
-  audioSource?: string;
-  speakers: string[];
-  wavPath?: string;
+  source: AudioSource;
+  sourceName: string;
+  segments: RecordingTranscriptSegment[];
+  names: Record<string, string>;
+  issue?: string;
+  favorite?: boolean;
+  tags?: string[];
+}
+export interface Meeting {
+  id: string;
+  data: MeetingData;
+  wavPath: string | null;
+  bytes: number;
+  missing: boolean;
+  interrupted: boolean;
+  deletionPending: boolean;
 }

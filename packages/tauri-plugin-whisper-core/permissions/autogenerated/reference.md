@@ -12,12 +12,6 @@ Default permissions for the whisper-core plugin — allows all commands.
 - `allow-download-qwen3-model`
 - `allow-download-diarization-models`
 - `allow-load-diarization-model`
-- `allow-set-diarization-threshold`
-- `allow-merge-speakers`
-- `allow-get-voice-profiles`
-- `allow-delete-voice-profile`
-- `allow-clear-voice-profiles`
-- `allow-rename-voice-profile`
 - `allow-download-silero-vad-model`
 - `allow-load-vad-model`
 - `allow-get-downloaded-models`
@@ -72,32 +66,6 @@ Denies the check_screen_capture_permission command without any pre-configured sc
 <tr>
 <td>
 
-`whisper-core:allow-clear-voice-profiles`
-
-</td>
-<td>
-
-Enables the clear_voice_profiles command without any pre-configured scope.
-
-</td>
-</tr>
-
-<tr>
-<td>
-
-`whisper-core:deny-clear-voice-profiles`
-
-</td>
-<td>
-
-Denies the clear_voice_profiles command without any pre-configured scope.
-
-</td>
-</tr>
-
-<tr>
-<td>
-
 `whisper-core:allow-delete-recording`
 
 </td>
@@ -117,32 +85,6 @@ Enables the delete_recording command without any pre-configured scope.
 <td>
 
 Denies the delete_recording command without any pre-configured scope.
-
-</td>
-</tr>
-
-<tr>
-<td>
-
-`whisper-core:allow-delete-voice-profile`
-
-</td>
-<td>
-
-Enables the delete_voice_profile command without any pre-configured scope.
-
-</td>
-</tr>
-
-<tr>
-<td>
-
-`whisper-core:deny-delete-voice-profile`
-
-</td>
-<td>
-
-Denies the delete_voice_profile command without any pre-configured scope.
 
 </td>
 </tr>
@@ -273,32 +215,6 @@ Enables the get_downloaded_models command without any pre-configured scope.
 <td>
 
 Denies the get_downloaded_models command without any pre-configured scope.
-
-</td>
-</tr>
-
-<tr>
-<td>
-
-`whisper-core:allow-get-voice-profiles`
-
-</td>
-<td>
-
-Enables the get_voice_profiles command without any pre-configured scope.
-
-</td>
-</tr>
-
-<tr>
-<td>
-
-`whisper-core:deny-get-voice-profiles`
-
-</td>
-<td>
-
-Denies the get_voice_profiles command without any pre-configured scope.
 
 </td>
 </tr>
@@ -462,32 +378,6 @@ Denies the load_vad_model command without any pre-configured scope.
 <tr>
 <td>
 
-`whisper-core:allow-merge-speakers`
-
-</td>
-<td>
-
-Enables the merge_speakers command without any pre-configured scope.
-
-</td>
-</tr>
-
-<tr>
-<td>
-
-`whisper-core:deny-merge-speakers`
-
-</td>
-<td>
-
-Denies the merge_speakers command without any pre-configured scope.
-
-</td>
-</tr>
-
-<tr>
-<td>
-
 `whisper-core:allow-push-audio-chunk`
 
 </td>
@@ -540,32 +430,6 @@ Denies the push_recording_chunk command without any pre-configured scope.
 <tr>
 <td>
 
-`whisper-core:allow-rename-voice-profile`
-
-</td>
-<td>
-
-Enables the rename_voice_profile command without any pre-configured scope.
-
-</td>
-</tr>
-
-<tr>
-<td>
-
-`whisper-core:deny-rename-voice-profile`
-
-</td>
-<td>
-
-Denies the rename_voice_profile command without any pre-configured scope.
-
-</td>
-</tr>
-
-<tr>
-<td>
-
 `whisper-core:allow-request-screen-capture-permission`
 
 </td>
@@ -585,32 +449,6 @@ Enables the request_screen_capture_permission command without any pre-configured
 <td>
 
 Denies the request_screen_capture_permission command without any pre-configured scope.
-
-</td>
-</tr>
-
-<tr>
-<td>
-
-`whisper-core:allow-set-diarization-threshold`
-
-</td>
-<td>
-
-Enables the set_diarization_threshold command without any pre-configured scope.
-
-</td>
-</tr>
-
-<tr>
-<td>
-
-`whisper-core:deny-set-diarization-threshold`
-
-</td>
-<td>
-
-Denies the set_diarization_threshold command without any pre-configured scope.
 
 </td>
 </tr>
@@ -1014,84 +852,6 @@ Allows configuring or loading Silero VAD model.
 <td>
 
 Allows checking which models are already downloaded on disk.
-
-</td>
-</tr>
-
-<tr>
-<td>
-
-`whisper-core:allow-set-diarization-threshold`
-
-</td>
-<td>
-
-Allows updating diarization similarity threshold.
-
-</td>
-</tr>
-
-<tr>
-<td>
-
-`whisper-core:allow-merge-speakers`
-
-</td>
-<td>
-
-Allows merging two detected speakers into one.
-
-</td>
-</tr>
-
-<tr>
-<td>
-
-`whisper-core:allow-get-voice-profiles`
-
-</td>
-<td>
-
-Allows fetching learned speaker voice profiles.
-
-</td>
-</tr>
-
-<tr>
-<td>
-
-`whisper-core:allow-delete-voice-profile`
-
-</td>
-<td>
-
-Allows deleting an enrolled speaker voice profile.
-
-</td>
-</tr>
-
-<tr>
-<td>
-
-`whisper-core:allow-clear-voice-profiles`
-
-</td>
-<td>
-
-Allows clearing all enrolled speaker voice profiles.
-
-</td>
-</tr>
-
-<tr>
-<td>
-
-`whisper-core:allow-rename-voice-profile`
-
-</td>
-<td>
-
-Allows assigning a custom name to a speaker voice profile.
 
 </td>
 </tr>

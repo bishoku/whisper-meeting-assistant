@@ -4,11 +4,8 @@
 //! 1. Read a WAV file (16 kHz, mono, i16) into memory.
 //! 2. Split into overlapping windows (default: 5-minute windows with 5s overlap)
 //!    to keep peak RAM under control even for very long recordings.
-//! 3. For each window: run Silero VAD to find speech segments, then Whisper STT.
-//! 4. After all windows are transcribed, collect all speech segments into one
-//!    big PCM buffer and run Pyannote diarization **once** over the entire audio.
-//!    This "global batch diarization" gives the most consistent speaker IDs across
-//!    the whole meeting — e.g. speaker_1 stays speaker_1 from minute 0 to 60.
+//! 3. Transcribe each window with the selected speech backend.
+//! 4. Run Sortformer with a fresh speaker cache for this recording.
 //! 5. Merge STT segments with diarization segments and emit the final transcript.
 //!
 //! Progress events (`whisper-recording-transcribe-progress`) are emitted after
@@ -18,7 +15,9 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-use log::{error, info, warn};
+use log::{error, info};
+#[cfg(any(feature = "diarization", feature = "vad"))]
+use log::warn;
 use tauri::{AppHandle, Emitter, Runtime};
 
 use crate::asr_backend::AsrBackend;
@@ -60,19 +59,11 @@ pub struct RecordingTranscript {
     pub num_speakers: usize,
 }
 
-// ── Internal helpers ──────────────────────────────────────────────────────────
-
-/// A raw STT segment with a global time offset already applied.
-#[derive(Debug, Clone)]
-struct RawSegment {
-    text: String,
-    start_ms: i64,
-    end_ms: i64,
-}
+use crate::asr_backend::TranscriptSegment;
 
 // ── Main entry point ──────────────────────────────────────────────────────────
 
-/// Read `wav_path`, transcribe with Whisper + optionally diarize, return transcript.
+/// Read `wav_path`, transcribe and optionally diarize, return transcript.
 ///
 /// This function is **synchronous** and is intended to be called from a dedicated
 /// `tokio::task::spawn_blocking` block so it doesn't block the async runtime.
@@ -80,16 +71,21 @@ pub fn run_batch_transcription<R: Runtime>(
     wav_path: &Path,
     language: Option<&str>,
     backend: Arc<Mutex<Option<Box<dyn AsrBackend>>>>,
-    #[cfg(feature = "diarization")]
-    diarization: Arc<Mutex<Option<crate::diarization::pipeline::DiarizationPipeline>>>,
+    #[cfg(feature = "diarization")] diarization: Arc<
+        Mutex<Option<crate::diarization::pipeline::DiarizationPipeline>>,
+    >,
+    #[cfg(feature = "vad")]
     vad_model_path: Option<String>,
     app_handle: &AppHandle<R>,
 ) -> Result<RecordingTranscript> {
     let wall_start = Instant::now();
-    info!("recording_worker: starting batch transcription of {:?}", wav_path);
+    info!(
+        "recording_worker: starting batch transcription of {:?}",
+        wav_path
+    );
 
     // ── 1. Load WAV file ──────────────────────────────────────────────────────
-    let all_samples = read_wav_as_f32(wav_path)?;
+    let (all_samples, mic) = read_wav_as_f32(wav_path)?;
     let total_samples = all_samples.len();
     let duration_ms = (total_samples as f64 / SAMPLE_RATE as f64 * 1000.0) as u64;
     info!(
@@ -107,94 +103,35 @@ pub fn run_batch_transcription<R: Runtime>(
         });
     }
 
-    // ── 2. Windowed Whisper STT ───────────────────────────────────────────────
-    let window_samples = WINDOW_SECS * SAMPLE_RATE as usize;
-    let overlap_samples = OVERLAP_SECS * SAMPLE_RATE as usize;
-    let step_samples = window_samples - overlap_samples;
-
-    let mut raw_segments: Vec<RawSegment> = Vec::new();
-    let mut window_start = 0usize;
-    let mut window_idx = 0usize;
-
-    // Pre-initialize VAD for speech filtering within each window.
-    // If VAD is unavailable we still transcribe the full window (slower but correct).
-    let use_vad = vad_model_path.is_some();
-
-    while window_start < total_samples {
-        let window_end = (window_start + window_samples).min(total_samples);
-        let window = &all_samples[window_start..window_end];
-
-        let offset_ms = (window_start as f64 / SAMPLE_RATE as f64 * 1000.0) as i64;
-
-        // Run VAD to extract speech utterances from this window.
-        let utterances = extract_speech_utterances(window, &vad_model_path, use_vad);
-
-        for utterance in &utterances {
-            let uttr_samples = &window[utterance.start..utterance.end];
-            let uttr_offset_ms = offset_ms + (utterance.start as f64 / SAMPLE_RATE as f64 * 1000.0) as i64;
-
-            let segs = {
-                let mut guard = backend.lock().expect("backend mutex poisoned");
-                let b = match guard.as_mut() {
-                    Some(b) => b,
-                    None => {
-                        error!("recording_worker: no backend loaded");
-                        return Err(WhisperError::ModelNotLoaded);
-                    }
-                };
-                match b.transcribe_advanced(
-                    uttr_samples,
-                    language,
-                    crate::asr_backend::DecodingStrategy::BeamSearch { beam_size: 3 },
-                    None,
-                ) {
-                    Ok(s) => s,
-                    Err(e) => {
-                        warn!("recording_worker: whisper failed on window {window_idx}: {e}");
-                        vec![]
-                    }
-                }
-            };
-
-            for seg in segs {
-                if seg.text.trim().is_empty() {
-                    continue;
-                }
-                raw_segments.push(RawSegment {
-                    text: seg.text.trim().to_string(),
-                    start_ms: uttr_offset_ms + seg.start_ms,
-                    end_ms: uttr_offset_ms + seg.end_ms,
-                });
-            }
-        }
-
-        // Emit progress event
-        let processed_ms = (window_end as f64 / SAMPLE_RATE as f64 * 1000.0) as u64;
-        let percent = (processed_ms as f64 / duration_ms as f64 * 100.0).min(100.0);
-        let _ = app_handle.emit(
-            "whisper-core-recording-transcribe-progress",
-            &RecordingTranscribeProgressPayload {
-                processed_ms,
-                total_ms: duration_ms,
-                percent,
-            },
-        );
-
-        window_idx += 1;
-        if window_end == total_samples {
-            break;
-        }
-        window_start += step_samples;
-    }
-
-    info!(
-        "recording_worker: STT done — {} raw segments from {} windows",
-        raw_segments.len(),
-        window_idx
-    );
+    // Only app-generated dual recordings have channel semantics. Ordinary
+    // stereo imports retain the historical downmix behaviour.
+    let tracks = if mic.is_some() { 2 } else { 1 };
+    let raw_segments = transcribe_track(
+        &all_samples,
+        language,
+        &backend,
+        #[cfg(feature = "vad")]
+        &vad_model_path,
+        app_handle,
+        0,
+        tracks,
+    )?;
+    let mic_segments = match mic {
+        Some(samples) => transcribe_track(
+            &samples,
+            language,
+            &backend,
+            #[cfg(feature = "vad")]
+            &vad_model_path,
+            app_handle,
+            1,
+            tracks,
+        )?,
+        None => Vec::new(),
+    };
 
     // If we have no text at all, return early.
-    if raw_segments.is_empty() {
+    if raw_segments.is_empty() && mic_segments.is_empty() {
         return Ok(RecordingTranscript {
             segments: vec![],
             duration_ms,
@@ -204,28 +141,12 @@ pub fn run_batch_transcription<R: Runtime>(
     }
 
     // ── 3. Global batch diarization ───────────────────────────────────────────
-    // Run Pyannote over the *entire* audio in one shot for maximum consistency.
+    // Analyze only the remote track, preserving the known microphone identity.
     #[cfg(feature = "diarization")]
     let final_segments = {
         let mut diar_guard = diarization.lock().expect("diarization mutex poisoned");
         if let Some(pipeline) = diar_guard.as_mut() {
-            // Pre-seed with existing persistent profiles if memory is empty
-            use tauri::Manager;
-            if pipeline.get_known_speakers().is_empty() {
-                if let Ok(app_data) = app_handle.path().app_data_dir() {
-                    let profiles_path = app_data.join("voice_profiles.json");
-                    if profiles_path.exists() {
-                        if let Ok(json) = std::fs::read_to_string(&profiles_path) {
-                            if let Ok(disk_profiles) = serde_json::from_str::<Vec<crate::diarization::pipeline::SpeakerProfile>>(&json) {
-                                pipeline.set_known_speakers(disk_profiles);
-                                info!("recording_worker: loaded persistent voice profiles from disk.");
-                            }
-                        }
-                    }
-                }
-            }
-
-            let segs = match pipeline.diarize(&all_samples) {
+            match pipeline.diarize_meeting(&all_samples) {
                 Ok(speaker_segs) => {
                     info!(
                         "recording_worker: diarization returned {} speaker segments",
@@ -245,22 +166,7 @@ pub fn run_batch_transcription<R: Runtime>(
                         })
                         .collect()
                 }
-            };
-
-            // Save learned profiles to disk
-            let updated_profiles = pipeline.get_known_speakers();
-            if !updated_profiles.is_empty() {
-                if let Ok(app_data) = app_handle.path().app_data_dir() {
-                    let profiles_path = app_data.join("voice_profiles.json");
-                    std::fs::create_dir_all(profiles_path.parent().unwrap()).ok();
-                    if let Ok(json) = serde_json::to_string_pretty(&updated_profiles) {
-                        let _ = std::fs::write(&profiles_path, json);
-                        info!("recording_worker: saved {} persistent voice profiles to disk.", updated_profiles.len());
-                    }
-                }
             }
-
-            segs
         } else {
             // Diarization not loaded — label everything as speaker_unknown.
             raw_segments
@@ -286,8 +192,23 @@ pub fn run_batch_transcription<R: Runtime>(
         })
         .collect();
 
+    let mut final_segments = final_segments;
+    final_segments.extend(
+        mic_segments
+            .into_iter()
+            .map(|s| RecordingTranscriptSegment {
+                speaker_id: "Sen".into(),
+                text: s.text,
+                start_ms: s.start_ms,
+                end_ms: s.end_ms,
+            }),
+    );
+    final_segments.sort_by_key(|s| s.start_ms);
     let num_speakers = {
-        let mut ids: Vec<&str> = final_segments.iter().map(|s| s.speaker_id.as_str()).collect();
+        let mut ids: Vec<&str> = final_segments
+            .iter()
+            .map(|s| s.speaker_id.as_str())
+            .collect();
         ids.sort_unstable();
         ids.dedup();
         ids.len()
@@ -311,10 +232,171 @@ pub fn run_batch_transcription<R: Runtime>(
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
-/// Read a WAV file and convert samples to f32 in [-1.0, 1.0].
-/// Supports i16 and i32 WAV files at 16 kHz mono (resampling is NOT done here;
-/// the caller / frontend is responsible for providing 16 kHz mono audio).
-fn read_wav_as_f32(path: &Path) -> Result<Vec<f32>> {
+// Each overlapping window owns only the words on its side of the midpoint.
+fn keep_window(seg: &mut TranscriptSegment, lo: i64, hi: i64) -> bool {
+    let inside = |a: i64, b: i64| (lo..hi).contains(&(a + (b - a) / 2));
+    if seg.words.is_empty() {
+        return inside(seg.start_ms, seg.end_ms);
+    }
+    let count = seg.words.len();
+    seg.words.retain(|w| inside(w.start_ms, w.end_ms));
+    if seg.words.is_empty() {
+        return false;
+    }
+    if count != seg.words.len() {
+        seg.start_ms = seg.words[0].start_ms;
+        seg.end_ms = seg.words.last().unwrap().end_ms;
+        seg.text = seg
+            .words
+            .iter()
+            .map(|w| w.text.as_str())
+            .collect::<String>()
+            .trim()
+            .to_owned();
+    }
+    true
+}
+
+fn transcribe_track<R: Runtime>(
+    all_samples: &[f32],
+    language: Option<&str>,
+    backend: &Arc<Mutex<Option<Box<dyn AsrBackend>>>>,
+    #[cfg(feature = "vad")]
+    vad_model_path: &Option<String>,
+    app_handle: &AppHandle<R>,
+    track: usize,
+    tracks: usize,
+) -> Result<Vec<TranscriptSegment>> {
+    let total_samples = all_samples.len();
+    let duration_ms = (total_samples / 16) as u64;
+    let window_samples = WINDOW_SECS * SAMPLE_RATE as usize;
+    let overlap_samples = OVERLAP_SECS * SAMPLE_RATE as usize;
+    let step_samples = window_samples - overlap_samples;
+
+    let mut raw_segments: Vec<TranscriptSegment> = Vec::new();
+    let mut window_start = 0usize;
+    let mut window_idx = 0usize;
+
+    // Pre-initialize VAD for speech filtering within each window.
+    // If VAD is unavailable we still transcribe the full window (slower but correct).
+    #[cfg(feature = "vad")]
+    let mut vad = vad_model_path.as_ref().and_then(|path| {
+        crate::vad::SileroVad::new(path)
+            .map_err(|e| warn!("VAD: {e}"))
+            .ok()
+    });
+
+    while window_start < total_samples {
+        let window_end = (window_start + window_samples).min(total_samples);
+        let window = &all_samples[window_start..window_end];
+
+        let offset_ms = (window_start as f64 / SAMPLE_RATE as f64 * 1000.0) as i64;
+
+        #[cfg(feature = "vad")]
+        let utterances = {
+            if let Some(v) = vad.as_mut() {
+                v.reset();
+            }
+            extract_speech_utterances(window, vad.as_mut())
+        };
+        // TinyASR performs its own segmentation, including quiet interjections.
+        #[cfg(not(feature = "vad"))]
+        let utterances = [Utterance { start: 0, end: window.len() }];
+
+        for utterance in &utterances {
+            let uttr_samples = &window[utterance.start..utterance.end];
+            let uttr_offset_ms =
+                offset_ms + (utterance.start as f64 / SAMPLE_RATE as f64 * 1000.0) as i64;
+
+            let segs = {
+                let mut guard = backend.lock().expect("backend mutex poisoned");
+                let b = match guard.as_mut() {
+                    Some(b) => b,
+                    None => {
+                        error!("recording_worker: no backend loaded");
+                        return Err(WhisperError::ModelNotLoaded);
+                    }
+                };
+                b.transcribe_advanced(
+                    uttr_samples,
+                    language,
+                    crate::asr_backend::DecodingStrategy::BeamSearch { beam_size: 3 },
+                    None,
+                )?
+            };
+
+            for mut seg in segs {
+                if seg.text.trim().is_empty() {
+                    continue;
+                }
+                seg.start_ms += uttr_offset_ms;
+                seg.end_ms += uttr_offset_ms;
+                for word in &mut seg.words {
+                    word.start_ms += uttr_offset_ms;
+                    word.end_ms += uttr_offset_ms;
+                }
+                // Keep the original text if a tokenizer lost characters or timestamps.
+                if seg
+                    .words
+                    .iter()
+                    .any(|w| w.start_ms < uttr_offset_ms || w.end_ms < w.start_ms)
+                    || seg
+                        .words
+                        .iter()
+                        .map(|w| w.text.as_str())
+                        .collect::<String>()
+                        .trim()
+                        != seg.text.trim()
+                {
+                    seg.words.clear();
+                }
+                let lo = if window_start == 0 {
+                    0
+                } else {
+                    offset_ms + OVERLAP_SECS as i64 * 500
+                };
+                let hi = if window_end == total_samples {
+                    i64::MAX
+                } else {
+                    window_end as i64 / 16 - OVERLAP_SECS as i64 * 500
+                };
+                if keep_window(&mut seg, lo, hi) {
+                    raw_segments.push(seg);
+                }
+            }
+        }
+
+        // Emit progress event
+        let processed_ms = (window_end as f64 / SAMPLE_RATE as f64 * 1000.0) as u64;
+        let fraction = (processed_ms as f64 / duration_ms.max(1) as f64).min(1.);
+        let percent = (track as f64 + fraction) * 100. / tracks as f64;
+        let processed_ms = (duration_ms as f64 * percent / 100.) as u64;
+        let _ = app_handle.emit(
+            "whisper-core-recording-transcribe-progress",
+            &RecordingTranscribeProgressPayload {
+                processed_ms,
+                total_ms: duration_ms,
+                percent,
+            },
+        );
+
+        window_idx += 1;
+        if window_end == total_samples {
+            break;
+        }
+        window_start += step_samples;
+    }
+
+    info!(
+        "recording_worker: STT done — {} raw segments from {} windows",
+        raw_segments.len(),
+        window_idx
+    );
+
+    Ok(raw_segments)
+}
+
+fn read_wav_as_f32(path: &Path) -> Result<(Vec<f32>, Option<Vec<f32>>)> {
     let mut reader = hound::WavReader::open(path)
         .map_err(|e| WhisperError::InferenceFailed(format!("Cannot open WAV: {e}")))?;
 
@@ -324,41 +406,50 @@ fn read_wav_as_f32(path: &Path) -> Result<Vec<f32>> {
         spec.sample_rate, spec.channels, spec.bits_per_sample, spec.sample_format
     );
 
-    // We always record 16 kHz mono i16, but be defensive.
+    if spec.sample_rate != SAMPLE_RATE || !matches!(spec.channels, 1 | 2) {
+        return Err(WhisperError::InferenceFailed(
+            "Expected 16 kHz mono or stereo PCM".into(),
+        ));
+    }
     let samples: Vec<f32> = match spec.sample_format {
-        hound::SampleFormat::Int => {
-            match spec.bits_per_sample {
-                16 => reader
-                    .samples::<i16>()
-                    .filter_map(|s| s.ok())
-                    .map(|s| s as f32 / i16::MAX as f32)
-                    .collect(),
-                32 => reader
-                    .samples::<i32>()
-                    .filter_map(|s| s.ok())
-                    .map(|s| s as f32 / i32::MAX as f32)
-                    .collect(),
-                bits => {
-                    return Err(WhisperError::InferenceFailed(format!(
-                        "Unsupported WAV bit depth: {bits}"
-                    )))
-                }
+        hound::SampleFormat::Int => match spec.bits_per_sample {
+            16 => reader
+                .samples::<i16>()
+                .filter_map(|s| s.ok())
+                .map(|s| s as f32 / i16::MAX as f32)
+                .collect(),
+            32 => reader
+                .samples::<i32>()
+                .filter_map(|s| s.ok())
+                .map(|s| s as f32 / i32::MAX as f32)
+                .collect(),
+            bits => {
+                return Err(WhisperError::InferenceFailed(format!(
+                    "Unsupported WAV bit depth: {bits}"
+                )))
             }
-        }
-        hound::SampleFormat::Float => reader
-            .samples::<f32>()
-            .filter_map(|s| s.ok())
-            .collect(),
+        },
+        hound::SampleFormat::Float => reader.samples::<f32>().filter_map(|s| s.ok()).collect(),
     };
 
-    // Downmix stereo → mono if needed (take the average of L+R).
-    if spec.channels == 2 {
-        Ok(samples
-            .chunks_exact(2)
-            .map(|pair| (pair[0] + pair[1]) * 0.5)
-            .collect())
+    if spec.channels == 1 {
+        return Ok((samples, None));
+    }
+    if path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| n.starts_with("recording_dual_"))
+    {
+        let (mic, remote) = samples.chunks_exact(2).map(|s| (s[0], s[1])).unzip();
+        Ok((remote, Some(mic)))
     } else {
-        Ok(samples)
+        Ok((
+            samples
+                .chunks_exact(2)
+                .map(|s| (s[0] + s[1]) * 0.5)
+                .collect(),
+            None,
+        ))
     }
 }
 
@@ -368,37 +459,27 @@ struct Utterance {
     end: usize,
 }
 
+#[cfg(feature = "vad")]
 /// Extract speech regions from `window` using Silero VAD with sentence-boundary hang-over (~704ms),
 /// or return the whole window as a single utterance if VAD is not loaded.
 fn extract_speech_utterances(
     window: &[f32],
-    vad_model_path: &Option<String>,
-    use_vad: bool,
+    vad: Option<&mut crate::vad::SileroVad>,
 ) -> Vec<Utterance> {
-    if !use_vad {
-        return vec![Utterance { start: 0, end: window.len() }];
-    }
-
-    let path = match vad_model_path.as_ref() {
-        Some(p) => p,
-        None => return vec![Utterance { start: 0, end: window.len() }],
+    let Some(vad) = vad else {
+        return vec![Utterance {
+            start: 0,
+            end: window.len(),
+        }];
     };
 
-    let mut vad = match crate::vad::SileroVad::new(path) {
-        Ok(v) => v,
-        Err(e) => {
-            warn!("recording_worker: VAD init failed ({e}), using full window");
-            return vec![Utterance { start: 0, end: window.len() }];
-        }
-    };
-
-    const FRAME_SIZE: usize = 512;                    // 32ms at 16kHz
+    const FRAME_SIZE: usize = 512; // 32ms at 16kHz
     const THRESHOLD: f32 = 0.40;
     const NEG_THRESHOLD: f32 = 0.25;
-    const MIN_SPEECH_FRAMES: usize = 3;              // ~96ms speech onset
-    const MIN_SILENCE_FRAMES: usize = 22;            // ~704ms silence (natural sentence boundary)
-    const MAX_UTTERANCE_SAMPLES: usize = 16_000 * 20;// 20s max continuous utterance
-    const PADDING_FRAMES: usize = 4;                 // 128ms padding around speech
+    const MIN_SPEECH_FRAMES: usize = 3; // ~96ms speech onset
+    const MIN_SILENCE_FRAMES: usize = 22; // ~704ms silence (natural sentence boundary)
+    const MAX_UTTERANCE_SAMPLES: usize = 16_000 * 20; // 20s max continuous utterance
+    const PADDING_FRAMES: usize = 4; // 128ms padding around speech
 
     let mut utterances: Vec<Utterance> = Vec::new();
     let mut is_speaking = false;
@@ -409,13 +490,9 @@ fn extract_speech_utterances(
     let n_frames = window.len() / FRAME_SIZE;
     for i in 0..n_frames {
         let frame = &window[i * FRAME_SIZE..(i + 1) * FRAME_SIZE];
-        let sum_sq: f32 = frame.iter().map(|&x| x * x).sum();
-        let rms = (sum_sq / FRAME_SIZE as f32).sqrt();
-
-        let prob = if rms < 0.003 {
-            0.05
-        } else {
-            vad.predict(frame).unwrap_or(0.1)
+        let Ok(prob) = vad.predict(frame) else {
+            // If the optional plugin filter fails, pass the original window through.
+            return vec![Utterance { start: 0, end: window.len() }];
         };
 
         if prob >= THRESHOLD {
@@ -434,7 +511,8 @@ fn extract_speech_utterances(
             if is_speaking && silence_frames >= MIN_SILENCE_FRAMES {
                 is_speaking = false;
                 // Include post-speech padding (up to end of speech, not full trailing silence)
-                let speech_end_frame = (i.saturating_sub(silence_frames) + PADDING_FRAMES).min(n_frames);
+                let speech_end_frame =
+                    (i.saturating_sub(silence_frames) + PADDING_FRAMES).min(n_frames);
                 let start = speech_start_frame * FRAME_SIZE;
                 let end = (speech_end_frame * FRAME_SIZE).min(window.len());
 
@@ -476,7 +554,10 @@ fn extract_speech_utterances(
 
     if utterances.is_empty() {
         // Fallback: full window
-        vec![Utterance { start: 0, end: window.len() }]
+        vec![Utterance {
+            start: 0,
+            end: window.len(),
+        }]
     } else {
         utterances
     }
@@ -484,91 +565,141 @@ fn extract_speech_utterances(
 
 // ── STT + Diarization merger ──────────────────────────────────────────────────
 
-/// Merge Whisper text segments with Pyannote speaker segments.
-///
-/// Strategy: for each STT segment, find the diarization speaker segment whose
-/// time range overlaps the most with the STT segment's midpoint.
+/// Preserve speaker changes inside a single utterance using the same alignment as live mode.
 #[cfg(feature = "diarization")]
 fn merge_stt_with_diarization(
-    stt: &[RawSegment],
+    stt: &[TranscriptSegment],
     diar: &[crate::diarization::pipeline::SpeakerSegment],
 ) -> Vec<RecordingTranscriptSegment> {
-    let mut segments: Vec<RecordingTranscriptSegment> = stt.iter()
-        .map(|seg| {
-            let mid_ms = (seg.start_ms + seg.end_ms) / 2;
-
-            // Find the diarization segment that contains (or is closest to) the midpoint.
-            let speaker_id = diar
-                .iter()
-                .filter(|d| d.start_ms <= mid_ms && d.end_ms >= mid_ms)
-                .min_by_key(|d| {
-                    // Prefer segments with the most overlap.
-                    let overlap_start = d.start_ms.max(seg.start_ms);
-                    let overlap_end = d.end_ms.min(seg.end_ms);
-                    // Negate overlap so min_by_key picks the most overlapping.
-                    -(overlap_end - overlap_start).max(0)
-                })
-                .or_else(|| {
-                    // No exact overlap — pick closest by distance.
-                    diar.iter().min_by_key(|d| {
-                        (d.start_ms - mid_ms).abs().min((d.end_ms - mid_ms).abs())
-                    })
-                })
-                .map(|d| format!("speaker_{}", d.speaker_id))
-                .unwrap_or_else(|| "speaker_unknown".to_string());
-
-            RecordingTranscriptSegment {
-                speaker_id,
-                text: seg.text.clone(),
-                start_ms: seg.start_ms,
-                end_ms: seg.end_ms,
-            }
+    crate::diarization::merger::merge(stt, diar)
+        .into_iter()
+        .map(|seg| RecordingTranscriptSegment {
+            speaker_id: seg.speaker_id,
+            text: seg.text,
+            start_ms: seg.start_ms,
+            end_ms: seg.end_ms,
         })
-        .collect();
+        .collect()
+}
 
-    if segments.len() < 2 {
-        return segments;
-    }
+#[cfg(all(test, feature = "diarization"))]
+#[test]
+fn offline_turn_change_within_one_sentence() {
+    use crate::{diarization::pipeline::SpeakerSegment, TranscriptWord};
+    let stt = [TranscriptSegment {
+        text: "Hazır mı? Evet.".into(),
+        start_ms: 5000,
+        end_ms: 7000,
+        language: None,
+        words: vec![
+            TranscriptWord {
+                text: "Hazır mı?".into(),
+                start_ms: 5000,
+                end_ms: 6000,
+            },
+            TranscriptWord {
+                text: " Evet.".into(),
+                start_ms: 6000,
+                end_ms: 7000,
+            },
+        ],
+    }];
+    let turns = [
+        SpeakerSegment {
+            speaker_id: 3,
+            start_ms: 5000,
+            end_ms: 6000,
+            confidence: 1.,
+        },
+        SpeakerSegment {
+            speaker_id: 4,
+            start_ms: 6000,
+            end_ms: 7000,
+            confidence: 1.,
+        },
+    ];
+    let out = merge_stt_with_diarization(&stt, &turns);
+    assert_eq!(out.len(), 2);
+    assert_eq!(out[0].speaker_id, "speaker_3");
+    assert_eq!(out[1].speaker_id, "speaker_4");
+    assert_eq!(out[1].text, "Evet.");
+    assert_eq!(
+        merge_stt_with_diarization(&stt, &[])[0].speaker_id,
+        "speaker_unknown"
+    );
+}
 
-    // Glitch smoothing pass: absorb isolated 1-word or sub-400ms turns surrounded by same speaker
-    if segments.len() >= 3 {
-        for i in 1..(segments.len() - 1) {
-            let prev_spk = segments[i - 1].speaker_id.clone();
-            let next_spk = segments[i + 1].speaker_id.clone();
-            let curr_spk = segments[i].speaker_id.clone();
+#[test]
+fn windows_share_no_words() {
+    let mut first = TranscriptSegment {
+        text: "Biri iki".into(),
+        language: None,
+        start_ms: 90,
+        end_ms: 120,
+        words: vec![
+            crate::TranscriptWord {
+                text: "Biri".into(),
+                start_ms: 90,
+                end_ms: 100,
+            },
+            crate::TranscriptWord {
+                text: " iki".into(),
+                start_ms: 100,
+                end_ms: 120,
+            },
+        ],
+    };
+    let mut second = first.clone();
+    assert!(keep_window(&mut first, 0, 100));
+    assert!(keep_window(&mut second, 100, 200));
+    assert_eq!((first.text.as_str(), second.text.as_str()), ("Biri", "iki"));
+}
 
-            if prev_spk == next_spk && curr_spk != prev_spk {
-                let duration = segments[i].end_ms - segments[i].start_ms;
-                let word_count = segments[i].text.split_whitespace().count();
-                let gap_prev = segments[i].start_ms - segments[i - 1].end_ms;
-                let gap_next = segments[i + 1].start_ms - segments[i].end_ms;
-
-                if (word_count <= 1 || duration < 400) && gap_prev < 600 && gap_next < 600 {
-                    segments[i].speaker_id = prev_spk;
-                }
-            }
+#[test]
+fn dual_wav_roundtrip_preserves_source_time_and_identity() {
+    use crate::state::{AudioChannel, RecordingSession};
+    use std::time::Duration;
+    let file_path =
+        std::env::temp_dir().join(format!("recording_dual_test_{}.wav", std::process::id()));
+    let writer = hound::WavWriter::create(
+        &file_path,
+        hound::WavSpec {
+            channels: 2,
+            sample_rate: 16000,
+            bits_per_sample: 16,
+            sample_format: hound::SampleFormat::Int,
+        },
+    )
+    .unwrap();
+    let started_at = Instant::now();
+    let mut session = RecordingSession {
+        file_path: file_path.clone(),
+        writer,
+        sample_count: 0,
+        started_at,
+        stereo: Some(Default::default()),
+        write_error: None,
+    };
+    for i in 1..=60 {
+        let end = started_at + Duration::from_secs(i);
+        session
+            .write_audio(AudioChannel::Mic, &[1.; 16000], end)
+            .unwrap();
+        if i > 1 {
+            session
+                .write_audio(AudioChannel::System, &[-1.; 16000], end)
+                .unwrap();
         }
     }
-
-    // Consolidation pass: merge consecutive segments of same speaker if gap <= 1500ms
-    let mut consolidated: Vec<RecordingTranscriptSegment> = Vec::with_capacity(segments.len());
-    for seg in segments {
-        if let Some(last) = consolidated.last_mut() {
-            let gap = seg.start_ms - last.end_ms;
-            if last.speaker_id == seg.speaker_id && gap <= 1500 {
-                let clean_last = crate::asr_backend::clean_whisper_text(&last.text);
-                let clean_seg = crate::asr_backend::clean_whisper_text(&seg.text);
-                if !clean_last.is_empty() && !clean_seg.is_empty() {
-                    last.text = format!("{clean_last} {clean_seg}");
-                } else if !clean_seg.is_empty() {
-                    last.text = clean_seg;
-                }
-                last.end_ms = last.end_ms.max(seg.end_ms);
-                continue;
-            }
-        }
-        consolidated.push(seg);
-    }
-
-    consolidated
+    session.drain_stereo(true).unwrap();
+    assert_eq!(session.sample_count, 60 * 16000);
+    session.writer.finalize().unwrap();
+    let (remote, mic) = read_wav_as_f32(&file_path).unwrap();
+    std::fs::remove_file(file_path).unwrap();
+    let mic = mic.unwrap();
+    assert_eq!(remote.len(), 960000);
+    assert_eq!(mic.len(), remote.len());
+    assert!(mic.iter().all(|&x| x == 1.));
+    assert!(remote[..16000].iter().all(|&x| x == 0.));
+    assert!(remote[16000..].iter().all(|&x| x == -1.));
 }

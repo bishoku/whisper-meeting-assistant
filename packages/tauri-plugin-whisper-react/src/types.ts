@@ -51,7 +51,7 @@ export interface DownloadedWhisperModel {
 
 export interface DownloadedModelsInfo {
   whisper_models: DownloadedWhisperModel[];
-  vad_model_path: string | null;
+  vad_model_path?: string | null;
   diarization_model_dir: string | null;
 }
 
@@ -59,13 +59,6 @@ export interface CapturableApp {
   name: string;
   bundle_id: string;
   is_meeting_app: boolean;
-}
-
-export interface VoiceProfile {
-  id: number;
-  name?: string | null;
-  sample_count: number;
-  is_verified: boolean;
 }
 
 export interface RecordingInfo {

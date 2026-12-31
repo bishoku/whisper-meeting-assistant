@@ -1,6 +1,7 @@
 //! Model download from HuggingFace with progress events.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use sha2::Digest;
 
 use futures_util::StreamExt;
 use log::{error, info};
@@ -114,6 +115,7 @@ async fn download_file<R: Runtime>(
         .await
         .map_err(|e| WhisperError::DownloadFailed(format!("Failed to create file: {e}")))?;
 
+    let mut hash = expected_sha256.map(|_| sha2::Sha256::new());
     let mut stream = response.bytes_stream();
 
     while let Some(chunk) = stream.next().await {
@@ -124,6 +126,7 @@ async fn download_file<R: Runtime>(
             .await
             .map_err(|e| WhisperError::DownloadFailed(format!("Write error: {e}")))?;
 
+        if let Some(h) = &mut hash { h.update(&chunk); }
         downloaded += chunk.len() as u64;
 
         let percent = if total > 0 {
@@ -151,15 +154,7 @@ async fn download_file<R: Runtime>(
 
     if let Some(expected) = expected_sha256 {
         info!("whisper download: verifying checksum for {}", dest.display());
-        let file_bytes = tokio::fs::read(&tmp_dest)
-            .await
-            .map_err(|e| WhisperError::DownloadFailed(format!("Failed to read for hash: {e}")))?;
-        
-        use sha2::Digest;
-        let mut hasher = sha2::Sha256::new();
-        hasher.update(&file_bytes);
-        let computed_hash = hex::encode(hasher.finalize());
-        
+        let computed_hash = hex::encode(hash.unwrap().finalize());
         if computed_hash != expected {
             let _ = tokio::fs::remove_file(&tmp_dest).await;
             error!("whisper download: checksum mismatch for {}", dest.display());
@@ -179,6 +174,17 @@ async fn download_file<R: Runtime>(
 }
 
 
+const SORTFORMER: [(&str, u64, &str); 2] = [
+    ("mel.onnx", 135261, "a0c233da80fcc5b7ca8b10f852f9809754e1f97d96e23fe75448adddf0980b14"),
+    ("step.onnx", 492255963, "e7240ce92b02cbd48063b7c15145cc1a44c7c7310b09950d303dba4245276d69"),
+];
+
+pub fn sortformer_ready(dir: &Path) -> bool {
+    SORTFORMER.iter().all(|(file, size, _)| {
+        dir.join(format!("sortformer-{file}")).metadata().is_ok_and(|m| m.is_file() && m.len() == *size)
+    })
+}
+
 pub async fn download_diarization_models<R: Runtime>(
     models_dir: PathBuf,
     app_handle: &AppHandle<R>,
@@ -187,19 +193,20 @@ pub async fn download_diarization_models<R: Runtime>(
         .await
         .map_err(|e| WhisperError::DownloadFailed(format!("Failed to create models dir: {e}")))?;
 
-    let pyannote_url = "https://huggingface.co/csukuangfj/sherpa-onnx-pyannote-segmentation-3-0/resolve/main/model.onnx";
-    let pyannote_dest = models_dir.join("segmentation.onnx");
-    let pyannote_hash = "220ad67ca923bef2fa91f2390c786097bf305bceb5e261d4af67b38e938e1079";
-    download_file(pyannote_url, pyannote_dest, "segmentation.onnx", Some(pyannote_hash), app_handle).await?;
-
-    let speaker_url = "https://huggingface.co/csukuangfj/speaker-embedding-models/resolve/main/3dspeaker_speech_eres2netv2_sv_zh-cn_16k-common.onnx";
-    let speaker_dest = models_dir.join("embedding.onnx");
-    let speaker_hash = "bf1a75b9930474cf3389ef415e6e5d38ca96fea4a3a00f7e301d080a58ee2239";
-    download_file(speaker_url, speaker_dest, "embedding.onnx", Some(speaker_hash), app_handle).await?;
+    let base = "https://huggingface.co/ardaminsin/diar_streaming_sortformer_4spk-v2.1-onnx/resolve/a274d1d4033c58f9ba508a4189ecc79995a8d55d";
+    for (file, size, sha) in SORTFORMER {
+        let name = format!("sortformer-{file}");
+        let dest = models_dir.join(&name);
+        if dest.metadata().is_ok_and(|m| m.len() != size) {
+            tokio::fs::remove_file(&dest).await.map_err(|e| WhisperError::DownloadFailed(e.to_string()))?;
+        }
+        download_file(&format!("{base}/{file}"), dest, &name, Some(sha), app_handle).await?;
+    }
 
     Ok(models_dir.to_string_lossy().into_owned())
 }
 
+#[cfg(feature = "vad")]
 /// Downloads the lightweight Silero VAD model (~2.3 MB).
 pub async fn download_silero_vad_model<R: Runtime>(
     models_dir: PathBuf,

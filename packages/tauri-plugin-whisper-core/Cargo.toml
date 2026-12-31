@@ -3,7 +3,7 @@ name = "tauri-plugin-whisper-core"
 version = "0.1.0"
 edition = "2021"
 authors = ["bishoku"]
-description = "High-performance, offline Speech-to-Text, Silero VAD, and Pyannote Speaker Diarization plugin for Tauri v2 powered by whisper.cpp"
+description = "High-performance, offline Speech-to-Text, Silero VAD, and Sortformer Speaker Diarization plugin for Tauri v2 powered by whisper.cpp"
 license = "MIT"
 repository = "https://github.com/bishoku/whisper-meeting-assistant"
 homepage = "https://github.com/bishoku/whisper-meeting-assistant"
@@ -37,7 +37,6 @@ ort = { version = "2.0.0-rc.13", features = ["ndarray", "download-binaries"], op
 sha2 = "0.10"
 hex = "0.4"
 ndarray = { version = "0.17", optional = true }
-rustfft = { version = "6", optional = true }
 screencapturekit = { version = "10.0.3", features = ["macos_15_0", "async"], optional = true }
 
 [build-dependencies]
@@ -50,6 +49,6 @@ screencapturekit = ["dep:screencapturekit"]
 cuda = ["whisper-rs?/cuda", "ort?/cuda"]
 metal = ["whisper-rs?/metal", "ort?/coreml"]
 coreml = ["whisper-rs?/coreml", "ort?/coreml"]
-diarization = ["dep:ort", "dep:ndarray", "dep:rustfft"]
+diarization = ["dep:ort"]
 vad = ["dep:ort", "dep:ndarray"]
 full = ["whisper", "diarization", "screencapturekit", "vad"]

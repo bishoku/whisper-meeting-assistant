@@ -1,8 +1,4 @@
-//! Speaker diarization module.
-//!
-//! Uses sherpa-onnx for offline speaker segmentation and embedding extraction.
-
-#[cfg(feature = "diarization")]
-pub mod pipeline;
-#[cfg(feature = "diarization")]
+//! Sortformer speaker diarization and transcript alignment.
 pub mod merger;
+pub mod pipeline;
+mod sortformer;

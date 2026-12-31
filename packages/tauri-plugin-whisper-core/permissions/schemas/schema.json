@@ -307,18 +307,6 @@
           "markdownDescription": "Denies the check_screen_capture_permission command without any pre-configured scope."
         },
         {
-          "description": "Enables the clear_voice_profiles command without any pre-configured scope.",
-          "type": "string",
-          "const": "allow-clear-voice-profiles",
-          "markdownDescription": "Enables the clear_voice_profiles command without any pre-configured scope."
-        },
-        {
-          "description": "Denies the clear_voice_profiles command without any pre-configured scope.",
-          "type": "string",
-          "const": "deny-clear-voice-profiles",
-          "markdownDescription": "Denies the clear_voice_profiles command without any pre-configured scope."
-        },
-        {
           "description": "Enables the delete_recording command without any pre-configured scope.",
           "type": "string",
           "const": "allow-delete-recording",
@@ -329,18 +317,6 @@
           "type": "string",
           "const": "deny-delete-recording",
           "markdownDescription": "Denies the delete_recording command without any pre-configured scope."
-        },
-        {
-          "description": "Enables the delete_voice_profile command without any pre-configured scope.",
-          "type": "string",
-          "const": "allow-delete-voice-profile",
-          "markdownDescription": "Enables the delete_voice_profile command without any pre-configured scope."
-        },
-        {
-          "description": "Denies the delete_voice_profile command without any pre-configured scope.",
-          "type": "string",
-          "const": "deny-delete-voice-profile",
-          "markdownDescription": "Denies the delete_voice_profile command without any pre-configured scope."
         },
         {
           "description": "Enables the download_diarization_models command without any pre-configured scope.",
@@ -401,18 +377,6 @@
           "type": "string",
           "const": "deny-get-downloaded-models",
           "markdownDescription": "Denies the get_downloaded_models command without any pre-configured scope."
-        },
-        {
-          "description": "Enables the get_voice_profiles command without any pre-configured scope.",
-          "type": "string",
-          "const": "allow-get-voice-profiles",
-          "markdownDescription": "Enables the get_voice_profiles command without any pre-configured scope."
-        },
-        {
-          "description": "Denies the get_voice_profiles command without any pre-configured scope.",
-          "type": "string",
-          "const": "deny-get-voice-profiles",
-          "markdownDescription": "Denies the get_voice_profiles command without any pre-configured scope."
         },
         {
           "description": "Enables the list_backends command without any pre-configured scope.",
@@ -487,18 +451,6 @@
           "markdownDescription": "Denies the load_vad_model command without any pre-configured scope."
         },
         {
-          "description": "Enables the merge_speakers command without any pre-configured scope.",
-          "type": "string",
-          "const": "allow-merge-speakers",
-          "markdownDescription": "Enables the merge_speakers command without any pre-configured scope."
-        },
-        {
-          "description": "Denies the merge_speakers command without any pre-configured scope.",
-          "type": "string",
-          "const": "deny-merge-speakers",
-          "markdownDescription": "Denies the merge_speakers command without any pre-configured scope."
-        },
-        {
           "description": "Enables the push_audio_chunk command without any pre-configured scope.",
           "type": "string",
           "const": "allow-push-audio-chunk",
@@ -523,18 +475,6 @@
           "markdownDescription": "Denies the push_recording_chunk command without any pre-configured scope."
         },
         {
-          "description": "Enables the rename_voice_profile command without any pre-configured scope.",
-          "type": "string",
-          "const": "allow-rename-voice-profile",
-          "markdownDescription": "Enables the rename_voice_profile command without any pre-configured scope."
-        },
-        {
-          "description": "Denies the rename_voice_profile command without any pre-configured scope.",
-          "type": "string",
-          "const": "deny-rename-voice-profile",
-          "markdownDescription": "Denies the rename_voice_profile command without any pre-configured scope."
-        },
-        {
           "description": "Enables the request_screen_capture_permission command without any pre-configured scope.",
           "type": "string",
           "const": "allow-request-screen-capture-permission",
@@ -545,18 +485,6 @@
           "type": "string",
           "const": "deny-request-screen-capture-permission",
           "markdownDescription": "Denies the request_screen_capture_permission command without any pre-configured scope."
-        },
-        {
-          "description": "Enables the set_diarization_threshold command without any pre-configured scope.",
-          "type": "string",
-          "const": "allow-set-diarization-threshold",
-          "markdownDescription": "Enables the set_diarization_threshold command without any pre-configured scope."
-        },
-        {
-          "description": "Denies the set_diarization_threshold command without any pre-configured scope.",
-          "type": "string",
-          "const": "deny-set-diarization-threshold",
-          "markdownDescription": "Denies the set_diarization_threshold command without any pre-configured scope."
         },
         {
           "description": "Enables the start_recording command without any pre-configured scope.",
@@ -643,10 +571,10 @@
           "markdownDescription": "Denies the transcribe_recording command without any pre-configured scope."
         },
         {
-          "description": "Default permissions for the whisper-core plugin — allows all commands.\n#### This default permission set includes:\n\n- `allow-load-model`\n- `allow-start-stream`\n- `allow-push-audio-chunk`\n- `allow-stop-stream`\n- `allow-download-model`\n- `allow-download-qwen3-model`\n- `allow-download-diarization-models`\n- `allow-load-diarization-model`\n- `allow-set-diarization-threshold`\n- `allow-merge-speakers`\n- `allow-get-voice-profiles`\n- `allow-delete-voice-profile`\n- `allow-clear-voice-profiles`\n- `allow-rename-voice-profile`\n- `allow-download-silero-vad-model`\n- `allow-load-vad-model`\n- `allow-get-downloaded-models`\n- `allow-list-backends`\n- `allow-check-screen-capture-permission`\n- `allow-request-screen-capture-permission`\n- `allow-list-capturable-apps`\n- `allow-start-sck-capture`\n- `allow-stop-sck-capture`\n- `allow-start-recording`\n- `allow-push-recording-chunk`\n- `allow-stop-recording`\n- `allow-transcribe-recording`\n- `allow-list-recordings`\n- `allow-delete-recording`",
+          "description": "Default permissions for the whisper-core plugin — allows all commands.\n#### This default permission set includes:\n\n- `allow-load-model`\n- `allow-start-stream`\n- `allow-push-audio-chunk`\n- `allow-stop-stream`\n- `allow-download-model`\n- `allow-download-qwen3-model`\n- `allow-download-diarization-models`\n- `allow-load-diarization-model`\n- `allow-download-silero-vad-model`\n- `allow-load-vad-model`\n- `allow-get-downloaded-models`\n- `allow-list-backends`\n- `allow-check-screen-capture-permission`\n- `allow-request-screen-capture-permission`\n- `allow-list-capturable-apps`\n- `allow-start-sck-capture`\n- `allow-stop-sck-capture`\n- `allow-start-recording`\n- `allow-push-recording-chunk`\n- `allow-stop-recording`\n- `allow-transcribe-recording`\n- `allow-list-recordings`\n- `allow-delete-recording`",
           "type": "string",
           "const": "default",
-          "markdownDescription": "Default permissions for the whisper-core plugin — allows all commands.\n#### This default permission set includes:\n\n- `allow-load-model`\n- `allow-start-stream`\n- `allow-push-audio-chunk`\n- `allow-stop-stream`\n- `allow-download-model`\n- `allow-download-qwen3-model`\n- `allow-download-diarization-models`\n- `allow-load-diarization-model`\n- `allow-set-diarization-threshold`\n- `allow-merge-speakers`\n- `allow-get-voice-profiles`\n- `allow-delete-voice-profile`\n- `allow-clear-voice-profiles`\n- `allow-rename-voice-profile`\n- `allow-download-silero-vad-model`\n- `allow-load-vad-model`\n- `allow-get-downloaded-models`\n- `allow-list-backends`\n- `allow-check-screen-capture-permission`\n- `allow-request-screen-capture-permission`\n- `allow-list-capturable-apps`\n- `allow-start-sck-capture`\n- `allow-stop-sck-capture`\n- `allow-start-recording`\n- `allow-push-recording-chunk`\n- `allow-stop-recording`\n- `allow-transcribe-recording`\n- `allow-list-recordings`\n- `allow-delete-recording`"
+          "markdownDescription": "Default permissions for the whisper-core plugin — allows all commands.\n#### This default permission set includes:\n\n- `allow-load-model`\n- `allow-start-stream`\n- `allow-push-audio-chunk`\n- `allow-stop-stream`\n- `allow-download-model`\n- `allow-download-qwen3-model`\n- `allow-download-diarization-models`\n- `allow-load-diarization-model`\n- `allow-download-silero-vad-model`\n- `allow-load-vad-model`\n- `allow-get-downloaded-models`\n- `allow-list-backends`\n- `allow-check-screen-capture-permission`\n- `allow-request-screen-capture-permission`\n- `allow-list-capturable-apps`\n- `allow-start-sck-capture`\n- `allow-stop-sck-capture`\n- `allow-start-recording`\n- `allow-push-recording-chunk`\n- `allow-stop-recording`\n- `allow-transcribe-recording`\n- `allow-list-recordings`\n- `allow-delete-recording`"
         },
         {
           "description": "Allows loading a Whisper model into memory.",
@@ -749,42 +677,6 @@
           "type": "string",
           "const": "allow-get-downloaded-models",
           "markdownDescription": "Allows checking which models are already downloaded on disk."
-        },
-        {
-          "description": "Allows updating diarization similarity threshold.",
-          "type": "string",
-          "const": "allow-set-diarization-threshold",
-          "markdownDescription": "Allows updating diarization similarity threshold."
-        },
-        {
-          "description": "Allows merging two detected speakers into one.",
-          "type": "string",
-          "const": "allow-merge-speakers",
-          "markdownDescription": "Allows merging two detected speakers into one."
-        },
-        {
-          "description": "Allows fetching learned speaker voice profiles.",
-          "type": "string",
-          "const": "allow-get-voice-profiles",
-          "markdownDescription": "Allows fetching learned speaker voice profiles."
-        },
-        {
-          "description": "Allows deleting an enrolled speaker voice profile.",
-          "type": "string",
-          "const": "allow-delete-voice-profile",
-          "markdownDescription": "Allows deleting an enrolled speaker voice profile."
-        },
-        {
-          "description": "Allows clearing all enrolled speaker voice profiles.",
-          "type": "string",
-          "const": "allow-clear-voice-profiles",
-          "markdownDescription": "Allows clearing all enrolled speaker voice profiles."
-        },
-        {
-          "description": "Allows assigning a custom name to a speaker voice profile.",
-          "type": "string",
-          "const": "allow-rename-voice-profile",
-          "markdownDescription": "Allows assigning a custom name to a speaker voice profile."
         },
         {
           "description": "Allows starting a disk-based audio recording session.",

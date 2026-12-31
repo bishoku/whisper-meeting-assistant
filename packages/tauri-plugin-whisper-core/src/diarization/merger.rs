@@ -18,7 +18,7 @@ pub fn merge(
     for t_seg in transcript {
         if t_seg.words.is_empty() {
             // Fallback for wordless backends (e.g., if token timestamps disabled or failed)
-            let mut best_speaker = "speaker_0".to_string();
+            let mut best_speaker = "speaker_unknown".to_string();
             let mut best_overlap = 0;
 
             for s_seg in speakers {
@@ -66,7 +66,7 @@ pub fn merge(
         let mut current_end = 0;
 
         for word in &t_seg.words {
-            let mut best_speaker = "speaker_0".to_string();
+            let mut best_speaker = "speaker_unknown".to_string();
             let mut best_overlap = 0;
 
             for s_seg in speakers {
@@ -144,7 +144,7 @@ pub fn merge(
 }
 
 /// Post-processes diarized segments to remove acoustic glitches and merge consecutive turns.
-/// 1. Glitch smoothing: Absorbs isolated single-word anomalies (< 400ms or 1 word) surrounded
+/// 1. Glitch smoothing: Absorbs isolated single-word anomalies (< 400ms and 1 word) surrounded
 ///    by the same speaker within 600ms gaps.
 /// 2. Consecutive turn consolidation: Merges adjacent segments that share the same speaker_id
 ///    and channel if the gap between them is <= 1500ms.
@@ -167,7 +167,7 @@ pub fn smooth_diarized_segments(mut segments: Vec<DiarizedSegmentPayload>) -> Ve
                 let gap_prev = segments[i].start_ms - segments[i - 1].end_ms;
                 let gap_next = segments[i + 1].start_ms - segments[i].end_ms;
 
-                if (word_count <= 1 || duration < 400) && gap_prev < 600 && gap_next < 600 {
+                if (word_count <= 1 && duration < 400) && gap_prev < 600 && gap_next < 600 {
                     segments[i].speaker_id = prev_spk;
                 }
             }

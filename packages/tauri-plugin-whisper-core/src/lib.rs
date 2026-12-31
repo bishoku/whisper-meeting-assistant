@@ -2,7 +2,7 @@
 //!
 //! This plugin wraps [whisper.cpp](https://github.com/ggerganov/whisper.cpp)
 //! (via [`whisper-rs`]) to provide streaming transcription with hardware
-//! acceleration (CUDA / Metal / CoreML), Silero VAD, and Pyannote Speaker Diarization.
+//! acceleration (CUDA / Metal / CoreML), Silero VAD, and Sortformer Speaker Diarization.
 //!
 //! # Quick Start
 //!
@@ -19,17 +19,20 @@ mod commands;
 mod download;
 mod error;
 pub mod state;
-mod mel;
 mod worker;
+mod timeline;
 mod recording_worker;
 
 #[cfg(feature = "diarization")]
 pub mod diarization;
 
 pub mod sck;
+#[cfg(feature = "vad")]
 pub mod vad;
 
-pub use asr_backend::{AsrBackend, TranscriptSegment};
+pub use asr_backend::{LiveDecoder, LiveModel, StreamEvent, AsrBackend, DecodingStrategy, SegmentCallback, TranscriptSegment, TranscriptWord};
+#[cfg(feature = "whisper")]
+pub use backends::whisper::WhisperBackend;
 pub use error::{Result, WhisperError};
 pub use state::{
     AudioChannel, AudioContext, DiarizedResultPayload, DiarizedSegmentPayload,
@@ -60,18 +63,14 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
             commands::stop_stream,
             commands::download_model,
             commands::download_diarization_models,
+            #[cfg(feature = "vad")]
             commands::download_silero_vad_model,
+            #[cfg(feature = "vad")]
             commands::load_vad_model,
             commands::get_downloaded_models,
             commands::list_backends,
             // Diarization (compiled in when feature is enabled, no-ops otherwise)
             commands::load_diarization_model,
-            commands::set_diarization_threshold,
-            commands::merge_speakers,
-            commands::get_voice_profiles,
-            commands::delete_voice_profile,
-            commands::clear_voice_profiles,
-            commands::rename_voice_profile,
             // ScreenCaptureKit
             commands::check_screen_capture_permission,
             commands::request_screen_capture_permission,

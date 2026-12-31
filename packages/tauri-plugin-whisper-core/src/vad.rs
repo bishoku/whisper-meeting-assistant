@@ -1,4 +1,4 @@
-//! Voice Activity Detection (VAD) using Silero VAD (ONNX) or fallback energy detector.
+//! Voice Activity Detection (VAD) using Silero VAD (ONNX).
 //!
 //! Filters non-speech and noise, preventing model hallucinations and saving CPU.
 //! Groups continuous audio into natural, pause-bounded speech utterances.
@@ -6,36 +6,28 @@
 use std::collections::VecDeque;
 use std::path::Path;
 use log::debug;
-#[cfg(feature = "vad")]
 use log::info;
-#[cfg(not(feature = "vad"))]
-use log::warn;
 
-#[cfg(feature = "vad")]
 use ndarray::{Array2, Array3};
-#[cfg(feature = "vad")]
 use ort::{session::Session, value::Tensor};
 
 use crate::error::Result;
-#[cfg(feature = "vad")]
 use crate::error::WhisperError;
 
 pub const VAD_SAMPLE_RATE: usize = 16_000;
 pub const VAD_FRAME_SIZE: usize = 512; // 32ms @ 16kHz
-pub const VAD_CONTEXT_SIZE: usize = 64; // rolling context for Silero VAD v5
+pub const VAD_CONTEXT_SIZE: usize = 64; // rolling context for Silero VAD
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Silero VAD ONNX Engine
 // ─────────────────────────────────────────────────────────────────────────────
 
-#[cfg(feature = "vad")]
 pub struct SileroVad {
     session: Session,
     state: Array3<f32>,
     context: Vec<f32>,
 }
 
-#[cfg(feature = "vad")]
 impl SileroVad {
     pub fn new<P: AsRef<Path>>(model_path: P) -> Result<Self> {
         let path = model_path.as_ref();
@@ -65,7 +57,7 @@ impl SileroVad {
     }
 
     /// Computes speech probability for a 512-sample frame (16kHz mono).
-    /// Uses 64-sample rolling context (576 samples total) required by Silero VAD v5.
+    /// Uses 64-sample rolling context (576 samples total) required by Silero VAD.
     pub fn predict(&mut self, frame: &[f32]) -> Result<f32> {
         if frame.len() != VAD_FRAME_SIZE {
             return Err(WhisperError::InferenceFailed(format!(
@@ -124,34 +116,6 @@ impl SileroVad {
         }
 
         Ok(prob)
-    }
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Fallback Energy-based VAD (when feature "vad" is not enabled)
-// ─────────────────────────────────────────────────────────────────────────────
-
-#[cfg(not(feature = "vad"))]
-pub struct SileroVad;
-
-#[cfg(not(feature = "vad"))]
-impl SileroVad {
-    pub fn new<P: AsRef<Path>>(_model_path: P) -> Result<Self> {
-        warn!("vad: feature 'vad' not enabled, using fallback energy VAD");
-        Ok(Self)
-    }
-
-    pub fn reset(&mut self) {}
-
-    pub fn predict(&mut self, frame: &[f32]) -> Result<f32> {
-        let sum_sq: f32 = frame.iter().map(|&x| x * x).sum();
-        let rms = (sum_sq / frame.len() as f32).sqrt();
-        // Simple RMS heuristic
-        if rms > 0.015 {
-            Ok(0.85)
-        } else {
-            Ok(0.1)
-        }
     }
 }
 
@@ -267,23 +231,11 @@ impl VadStreamProcessor {
         while self.pending_samples.len() >= VAD_FRAME_SIZE {
             let frame: Vec<f32> = self.pending_samples.drain(..VAD_FRAME_SIZE).collect();
 
-            let sum_sq: f32 = frame.iter().map(|&x| x * x).sum();
-            let rms = (sum_sq / frame.len() as f32).sqrt();
-
-            // Noise gate: if signal is below ambient noise floor (~ -50 dBFS), skip ONNX inference
-            let prob = if rms < 0.003 {
-                0.05
-            } else if let Some(ref mut v) = self.vad {
-                match v.predict(&frame) {
-                    Ok(p) => p,
-                    Err(e) => {
-                        debug!("vad predict failed: {e}, falling back to energy");
-                        if rms > 0.005 { 0.8 } else { 0.1 }
-                    }
-                }
-            } else {
-                0.8
-            };
+            let prob = self.vad.as_mut().expect("checked above").predict(&frame)
+                .unwrap_or_else(|e| {
+                    debug!("vad predict failed: {e}, keeping audio");
+                    1.0
+                });
 
             if prob >= self.threshold {
                 self.speech_frames += 1;

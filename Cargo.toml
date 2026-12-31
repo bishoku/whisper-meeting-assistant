@@ -1,13 +1,17 @@
 [workspace]
 resolver = "2"
+exclude = ["vendor/tinyasr"]
 members = [
     "packages/tauri-plugin-whisper-core",
     "apps/desktop/src-tauri",
 ]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 authors = ["bishoku"]
 license = "MIT"
 repository = "https://github.com/bishoku/whisper-meeting-assistant"
+
+[profile.dev.package.tinyasr]
+opt-level = 3

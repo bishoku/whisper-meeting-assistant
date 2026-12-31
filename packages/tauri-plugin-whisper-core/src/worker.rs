@@ -1,16 +1,17 @@
-//! Background inference worker with Silero VAD and Dual-Channel separation.
+//! Dual-channel live transcription and recording.
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use log::{error, info, warn};
+use log::{error, info};
 use tauri::{AppHandle, Emitter, Runtime};
 
-use crate::asr_backend::AsrBackend;
+use crate::asr_backend::{AsrBackend, LiveDecoder, StreamEvent, TranscriptSegment};
 use crate::state::{
     AudioChannel, AudioContext, AudioMessage, DiarizedResultPayload, DiarizedSegmentPayload,
     FinalResultPayload, SegmentPayload,
 };
+use std::collections::VecDeque;
 
 const RECV_TIMEOUT: Duration = Duration::from_millis(50);
 
@@ -19,85 +20,133 @@ pub fn run_worker<R: Runtime>(
     backend: Arc<Mutex<Option<Box<dyn AsrBackend>>>>,
     app_handle: AppHandle<R>,
     audio_context: Option<AudioContext>,
-    #[cfg(feature = "diarization")]
-    diarization: Arc<Mutex<Option<crate::diarization::pipeline::DiarizationPipeline>>>,
+    #[cfg(feature = "diarization")] diarization: Arc<
+        Mutex<Option<crate::diarization::pipeline::DiarizationPipeline>>,
+    >,
+    #[cfg(feature = "vad")]
     vad_model_path: Option<String>,
     recording: Arc<Mutex<Option<crate::state::RecordingSession>>>,
 ) {
-    let latency_profile = match audio_context.as_ref().and_then(|c| c.latency_mode.as_deref()) {
+    #[cfg(feature = "vad")]
+    let latency_profile = match audio_context
+        .as_ref()
+        .and_then(|c| c.latency_mode.as_deref())
+    {
         Some("low_latency") => crate::vad::LatencyProfile::LowLatency,
         _ => crate::vad::LatencyProfile::Balanced,
     };
-    let is_record_only = audio_context.as_ref().and_then(|c| c.record_only).unwrap_or(false);
-    info!(
-        "stt worker: starting (record_only={}, vad_path={:?}, profile={:?})",
-        is_record_only, vad_model_path, latency_profile
-    );
-
-    // Initialize VAD processors for Mic and System
-    let vad_mic_model = vad_model_path
+    let is_record_only = audio_context
         .as_ref()
-        .and_then(|p| crate::vad::SileroVad::new(p).ok());
-    let vad_sys_model = vad_model_path
-        .as_ref()
-        .and_then(|p| crate::vad::SileroVad::new(p).ok());
+        .and_then(|c| c.record_only)
+        .unwrap_or(false);
+    info!("stt worker: starting (record_only={is_record_only})");
 
-    let mut proc_mic = crate::vad::VadStreamProcessor::with_profile(vad_mic_model, latency_profile);
-    let mut proc_sys = crate::vad::VadStreamProcessor::with_profile(vad_sys_model, latency_profile);
+    let live = if is_record_only {
+        None
+    } else {
+        backend
+            .lock()
+            .unwrap()
+            .as_ref()
+            .and_then(|b| b.live_model())
+    };
+    let mut native = live.as_ref().and_then(|model| {
+        let channels = [
+            ChannelStream::new(model.decoder().ok()?),
+            ChannelStream::new(model.decoder().ok()?),
+        ];
+        Some(channels)
+    });
+    // Native streaming decoders receive every sample and own their speech detection.
+    #[cfg(feature = "vad")]
+    let [mut proc_mic, mut proc_sys] = std::array::from_fn(|_| {
+        let model = vad_model_path.as_ref()
+            .filter(|_| live.is_none() && !is_record_only)
+            .and_then(|p| crate::vad::SileroVad::new(p).ok());
+        crate::vad::VadStreamProcessor::with_profile(model, latency_profile)
+    });
+    #[cfg(not(feature = "vad"))]
+    let [mut proc_mic, mut proc_sys] = std::array::from_fn(|_| {
+        let seconds = match audio_context.as_ref().and_then(|ctx| ctx.latency_mode.as_deref()) {
+            Some("low_latency") => 3,
+            _ => 5,
+        };
+        RawChunks { samples: Vec::new(), limit: seconds * 16_000 }
+    });
 
     let stream_start = Instant::now();
 
+    let mut ends = [0i64; 2];
     loop {
-        match receiver.recv_timeout(RECV_TIMEOUT) {
-            Ok(AudioMessage::Chunk { data, channel }) => {
-                // If an active disk recording session exists, write samples to the WAV file
-                if let Ok(mut rec_guard) = recording.lock() {
-                    if let Some(ref mut session) = *rec_guard {
-                        for &sample in &data {
-                            let s = (sample.clamp(-1.0, 1.0) * i16::MAX as f32) as i16;
-                            let _ = session.writer.write_sample(s);
-                            session.sample_count += 1;
-                        }
-                    }
+        let (data, channel, end) = match receiver.recv_timeout(RECV_TIMEOUT) {
+            Ok(AudioMessage::Captured { data, channel, end }) => (data, channel, end),
+            Ok(AudioMessage::Chunk { data, channel }) => (data, channel, Instant::now()),
+            Ok(AudioMessage::Stop) | Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
+        };
+        let mut timeline_end = end.saturating_duration_since(stream_start).as_millis() as i64;
+        if let Some(session) = recording.lock().unwrap().as_mut() {
+            // Mono WAV concatenates incoming samples. Stereo uses the recorder clock.
+            timeline_end = if session.stereo.is_some() {
+                end.saturating_duration_since(session.started_at).as_millis() as i64
+            } else {
+                ((session.sample_count + data.len() as u64) / 16) as i64
+            };
+            if session.write_error.is_none() {
+                if let Err(e) = session.write_audio(channel, &data, end) {
+                    session.write_error = Some(e.to_string());
                 }
-
-                // If record_only mode is requested, skip live VAD and Whisper inference
-                if is_record_only {
-                    continue;
-                }
-
-                let utterances = match channel {
-                    AudioChannel::Mic => proc_mic.process_samples(&data),
-                    AudioChannel::System => proc_sys.process_samples(&data),
-                };
-
-                for utterance in utterances {
-                    process_utterance(
-                        &backend,
-                        &utterance,
-                        channel,
-                        &app_handle,
-                        &audio_context,
-                        stream_start,
-                        #[cfg(feature = "diarization")]
-                        &diarization,
-                    );
-                }
-            }
-            Ok(AudioMessage::Stop) => {
-                info!("stt worker: received Stop signal");
-                break;
-            }
-            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
-            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
-                warn!("stt worker: channel disconnected — stopping");
-                break;
             }
         }
-    }
+        if is_record_only {
+            continue;
+        }
+        let index = usize::from(channel == AudioChannel::System);
+        ends[index] = timeline_end;
+        if let Some(streams) = native.as_mut() {
+            streams[index].process(
+                Some(&data),
+                ends[index],
+                channel,
+                &app_handle,
+                #[cfg(feature = "diarization")]
+                &diarization,
+            );
+            continue;
+        }
+        let utterances = match channel {
+            AudioChannel::Mic => proc_mic.process_samples(&data),
+            AudioChannel::System => proc_sys.process_samples(&data),
+        };
 
-    // Flush any remaining speech on stream stop (if not record_only)
-    if !is_record_only {
+        for utterance in utterances {
+            process_utterance(
+                &backend,
+                &utterance,
+                channel,
+                &app_handle,
+                &audio_context,
+                ends[index],
+                #[cfg(feature = "diarization")]
+                &diarization,
+            );
+        }
+    }
+    if let Some(streams) = native.as_mut() {
+        for (i, channel) in [AudioChannel::Mic, AudioChannel::System]
+            .into_iter()
+            .enumerate()
+        {
+            streams[i].process(
+                None,
+                ends[i],
+                channel,
+                &app_handle,
+                #[cfg(feature = "diarization")]
+                &diarization,
+            );
+        }
+    } else if !is_record_only {
         if let Some(utterance) = proc_mic.flush() {
             process_utterance(
                 &backend,
@@ -105,7 +154,7 @@ pub fn run_worker<R: Runtime>(
                 AudioChannel::Mic,
                 &app_handle,
                 &audio_context,
-                stream_start,
+                ends[0],
                 #[cfg(feature = "diarization")]
                 &diarization,
             );
@@ -117,7 +166,7 @@ pub fn run_worker<R: Runtime>(
                 AudioChannel::System,
                 &app_handle,
                 &audio_context,
-                stream_start,
+                ends[1],
                 #[cfg(feature = "diarization")]
                 &diarization,
             );
@@ -134,12 +183,15 @@ fn process_utterance<R: Runtime>(
     channel: AudioChannel,
     app_handle: &AppHandle<R>,
     audio_context: &Option<AudioContext>,
-    stream_start: Instant,
-    #[cfg(feature = "diarization")]
-    diarization: &Arc<Mutex<Option<crate::diarization::pipeline::DiarizationPipeline>>>,
+    end_ms: i64,
+    #[cfg(feature = "diarization")] diarization: &Arc<
+        Mutex<Option<crate::diarization::pipeline::DiarizationPipeline>>,
+    >,
 ) {
     let start = Instant::now();
-    let language = audio_context.as_ref().and_then(|ctx| ctx.language.as_deref());
+    let language = audio_context
+        .as_ref()
+        .and_then(|ctx| ctx.language.as_deref());
 
     let handle_clone = app_handle.clone();
     let partial_cb = std::sync::Arc::new(move |partial: crate::state::PartialResultPayload| {
@@ -174,11 +226,32 @@ fn process_utterance<R: Runtime>(
         return;
     }
 
-    // Calculate wall-clock meeting timestamps
-    let now_ms = stream_start.elapsed().as_millis() as i64;
-    let utterance_duration_ms = (samples.len() as f64 / 16000.0 * 1000.0) as i64;
-    let base_start_ms = (now_ms - utterance_duration_ms).max(0);
+    let base_start_ms = (end_ms - (samples.len() / 16) as i64).max(0);
+    emit_segments(
+        segments,
+        samples,
+        base_start_ms,
+        channel,
+        app_handle,
+        start,
+        #[cfg(feature = "diarization")]
+        diarization,
+    );
+}
 
+fn emit_segments<R: Runtime>(
+    segments: Vec<TranscriptSegment>,
+    samples: &[f32],
+    base_start_ms: i64,
+    channel: AudioChannel,
+    app_handle: &AppHandle<R>,
+    start: Instant,
+    #[cfg(feature = "diarization")] diarization: &Arc<
+        Mutex<Option<crate::diarization::pipeline::DiarizationPipeline>>,
+    >,
+) {
+    #[cfg(not(feature = "diarization"))]
+    let _ = samples;
     let final_segments: Vec<SegmentPayload> = segments
         .iter()
         .map(|s| SegmentPayload {
@@ -205,8 +278,8 @@ fn process_utterance<R: Runtime>(
     );
 
     // Speaker attribution:
-    // If Mic: speaker is 100% "Sen" (You) without running Pyannote
-    // If System: run Pyannote diarization if loaded, else "Katılımcı"
+    // If Mic: speaker is 100% "Sen" (You) without running Sortformer
+    // If System: run Sortformer diarization if loaded, else "Katılımcı"
     let mut diarized_segments = Vec::new();
 
     match channel {
@@ -226,7 +299,7 @@ fn process_utterance<R: Runtime>(
             {
                 let mut diar_guard = diarization.lock().expect("diarization mutex poisoned");
                 if let Some(pipeline) = diar_guard.as_mut() {
-                    if let Ok(spk_segs) = pipeline.diarize_with_offset(samples, base_start_ms) {
+                    if let Ok(spk_segs) = pipeline.diarize(samples).map_err(|e| log::warn!("Sortformer: {e}")) {
                         let merged = crate::diarization::merger::merge(&segments, &spk_segs);
                         for m in merged {
                             diarized_segments.push(DiarizedSegmentPayload {
@@ -267,4 +340,143 @@ fn process_utterance<R: Runtime>(
         num_speakers,
     };
     let _ = app_handle.emit("whisper-core-diarized-result", &d_payload);
+}
+
+// The decoder counts only delivered frames. The stereo WAV also includes
+// padding for interrupted sources. Keep prior offsets for delayed commits.
+#[derive(Default)]
+struct SegmentClock(Vec<(i64,i64)>);
+impl SegmentClock {
+    fn observe(&mut self, frames:usize, count:usize, end_ms:i64) {
+        let start=(frames/16) as i64;
+        let offset=(end_ms-((frames+count)/16) as i64).max(-start);
+        if self.0.last().is_none_or(|&(_,prior)| prior.abs_diff(offset)>=100) {
+            self.0.push((start,offset));
+        }
+    }
+    fn offset(&self,ms:i64)->i64 {
+        self.0.iter().rev().find(|&&(at,_)|at<=ms).map_or(0,|&(_,offset)|offset)
+    }
+}
+
+#[test]
+fn clock_handles_late_start_jitter_and_source_gap() {
+    let mut clock=SegmentClock::default();
+    clock.observe(0,16000,1400);
+    clock.observe(16000,16000,2408);
+    clock.observe(32000,16000,7400);
+    assert_eq!(clock.offset(1500),400);
+    assert_eq!(clock.offset(2100),4400);
+}
+
+struct ChannelStream<'m> {
+    decoder: Box<dyn LiveDecoder + 'm>,
+    history: VecDeque<f32>,
+    frames: usize,
+    clock: SegmentClock,
+}
+
+impl<'m> ChannelStream<'m> {
+    fn new(decoder: Box<dyn LiveDecoder + 'm>) -> Self {
+        Self {
+            decoder,
+            history: VecDeque::new(),
+            frames: 0,
+            clock: SegmentClock::default(),
+        }
+    }
+    fn process<R: Runtime>(
+        &mut self,
+        pcm: Option<&[f32]>,
+        end_ms: i64,
+        channel: AudioChannel,
+        app: &AppHandle<R>,
+        #[cfg(feature = "diarization")] diarization: &Arc<
+            Mutex<Option<crate::diarization::pipeline::DiarizationPipeline>>,
+        >,
+    ) {
+        let start = Instant::now();
+        let events = if let Some(data) = pcm {
+            self.clock.observe(self.frames, data.len(), end_ms);
+            self.history.extend(data);
+            self.frames += data.len();
+            let extra = self.history.len().saturating_sub(32 * 16000);
+            self.history.drain(..extra);
+            self.decoder.push(data)
+        } else {
+            self.decoder.finish()
+        };
+        for event in events {
+            match event {
+                StreamEvent::Partial(text) => {
+                    let _=app.emit("whisper-core-partial-result",serde_json::json!({
+                        "text":text,"channel":channel,"segment_index":0,"start_ms":end_ms,"end_ms":end_ms,"is_partial":true
+                    }));
+                }
+                StreamEvent::Commit(mut segment) => {
+                    let first = self.frames - self.history.len();
+                    let begin = ((segment.start_ms.max(0) as usize) * 16).clamp(first, self.frames);
+                    let end = ((segment.end_ms.max(0) as usize) * 16).clamp(begin, self.frames);
+                    let audio: Vec<_> = self
+                        .history
+                        .range(begin - first..end - first)
+                        .copied()
+                        .collect();
+                    let shift = (begin / 16) as i64;
+                    segment.start_ms -= shift;
+                    segment.end_ms -= shift;
+                    for w in &mut segment.words {
+                        w.start_ms -= shift;
+                        w.end_ms -= shift;
+                    }
+                    emit_segments(
+                        vec![segment],
+                        &audio,
+                        self.clock.offset(shift) + shift,
+                        channel,
+                        app,
+                        start,
+                        #[cfg(feature = "diarization")]
+                        diarization,
+                    );
+                }
+            }
+        }
+    }
+}
+
+
+// Backends without a streaming decoder still need bounded batches. Never
+// discard a quiet frame or a short final fragment based on amplitude.
+#[cfg(not(feature = "vad"))]
+struct RawChunks {
+    samples: Vec<f32>,
+    limit: usize,
+}
+
+#[cfg(not(feature = "vad"))]
+impl RawChunks {
+    fn process_samples(&mut self, samples: &[f32]) -> Vec<Vec<f32>> {
+        self.samples.extend_from_slice(samples);
+        if self.samples.len() >= self.limit {
+            vec![std::mem::take(&mut self.samples)]
+        } else {
+            vec![]
+        }
+    }
+
+    fn flush(&mut self) -> Option<Vec<f32>> {
+        (!self.samples.is_empty()).then(|| std::mem::take(&mut self.samples))
+    }
+}
+
+#[cfg(all(test, not(feature = "vad")))]
+#[test]
+fn raw_chunks_preserve_quiet_audio_and_short_tail() {
+    let mut raw = RawChunks { samples: Vec::new(), limit: 512 };
+    let quiet = [0.0001; 512];
+    assert_eq!(raw.process_samples(&quiet), vec![quiet.to_vec()]);
+    assert!(raw.process_samples(&quiet[..13]).is_empty());
+    assert_eq!(raw.flush().unwrap(), quiet[..13]);
+    assert!(raw.flush().is_none());
 }

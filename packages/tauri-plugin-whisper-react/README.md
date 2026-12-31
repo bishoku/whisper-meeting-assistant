@@ -12,7 +12,7 @@ Part of the [Whisper Meeting Assistant](https://github.com/bishoku/whisper-meeti
 ## Features
 
 - **`useWhisper()`:** Real-time speech-to-text streaming, model downloading, model loading, and live transcript accumulation with partial/final segments.
-- **`useDiarization()`:** Multi-speaker management, speaker renaming, merging, profile clearing, and similarity threshold tuning.
+- **`useDiarization()`** loads and unloads the Sortformer model.
 - **`useRecording()`:** Meeting WAV audio recorder, recording timer, and offline speaker-attributed transcription with a progress bar.
 - **`useSystemAudio()`:** macOS ScreenCaptureKit permissions, list capturable meeting applications (Zoom, Teams, Meet), and system audio streaming.
 - **Low-level Typed API:** Direct typed access to all Tauri IPC commands and event listeners.
@@ -78,30 +78,21 @@ export function LiveTranscription() {
 }
 ```
 
-### 2. Speaker Diarization & Voice Profiles
+### 2. Speaker diarization
 
 ```tsx
-import React from 'react';
 import { useDiarization } from 'tauri-plugin-whisper-react';
 
-export function ParticipantManager() {
-  const { profiles, renameProfile, deleteProfile } = useDiarization();
-
-  return (
-    <ul>
-      {profiles.map((p) => (
-        <li key={p.id}>
-          Speaker #{p.id}: {p.name || 'Unnamed'}
-          <button onClick={() => renameProfile(p.id, prompt('New name:') || '')}>
-            Rename
-          </button>
-          <button onClick={() => deleteProfile(p.id)}>Delete</button>
-        </li>
-      ))}
-    </ul>
-  );
+function SpeakerSetup() {
+  const { load, unload, isLoading } = useDiarization();
+  return <>
+    <button disabled={isLoading} onClick={load}>Load Sortformer</button>
+    <button disabled={isLoading} onClick={unload}>Unload</button>
+  </>;
 }
 ```
+
+Loading downloads the ONNX models when needed. Labels refer to up to four people within the current meeting. Reset any display names when starting a new one.
 
 ### 3. Record-then-Transcribe Offline
 

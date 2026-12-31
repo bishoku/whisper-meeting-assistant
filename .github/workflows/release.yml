@@ -7,13 +7,16 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag (e.g. v0.1.0)'
+        description: 'Release tag (e.g. v0.2.0)'
         required: true
-        default: 'v0.1.0'
+        default: 'v0.2.0'
+      publish_sdks:
+        description: 'Also publish the Rust and React SDKs to their registries'
+        type: boolean
+        default: false
 
 permissions:
-  contents: write
-  id-token: write
+  contents: read
 
 env:
   CARGO_TERM_COLOR: always
@@ -24,11 +27,15 @@ jobs:
   # Job 1: Build & Release macOS Desktop Application
   # ─────────────────────────────────────────────────────────────────────────────
   release-macos-app:
+    permissions:
+      contents: write
     name: Build & Release macOS App
     runs-on: macos-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -53,10 +60,9 @@ jobs:
       - name: Build Desktop Frontend
         run: npm run build:app
 
-      - name: Install Tauri CLI
-        run: cargo install tauri-cli --version "^2.0.0" --locked
-
-      - name: Build macOS DMG & App
+      - name: Build self-contained macOS app
+        env:
+          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
         run: |
           SWIFT_PATH="$(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/macosx:/usr/lib/swift"
           export DYLD_FALLBACK_LIBRARY_PATH="$SWIFT_PATH"
@@ -64,41 +70,49 @@ jobs:
           export CMAKE_OSX_DEPLOYMENT_TARGET="15.0"
           export CFLAGS="-mmacosx-version-min=15.0"
           export CXXFLAGS="-mmacosx-version-min=15.0"
-          
+
           # Clean any stale cmake/whisper-rs-sys cache restored from rust-cache
           rm -rf target/release/build/whisper-rs-sys* target/release/build/ort-sys* target/build/*/whisper-rs-sys*
-          
-          cd apps/desktop/src-tauri
-          cargo tauri build --features full --bundles app,dmg
 
-          # Gather all generated bundle artifacts into release-artifacts directory
-          mkdir -p "$GITHUB_WORKSPACE/release-artifacts"
-          cd "$GITHUB_WORKSPACE"
-          
-          echo "=== Searching for DMG artifacts ==="
-          find . -name "*.dmg" -print -exec cp -v {} "$GITHUB_WORKSPACE/release-artifacts/" \;
+          test "$(uname -m)" = arm64
+          test "v$(node -p "require('./apps/desktop/src-tauri/tauri.conf.json').version")" = "$RELEASE_TAG"
+          (cd apps/desktop && npx --yes @tauri-apps/cli@2.11.4 build --ci --features full --bundles app)
+          export PACKAGED_RESOURCES="$PWD/target/release/bundle/macos/Whisper Meeting Assistant.app/Contents/Resources/resources"
+          node apps/desktop/scripts/prepare-models.mjs --verify "$PACKAGED_RESOURCES"
+          cargo test --release -p whisper-meeting-assistant --lib tiny::tests::offline_first_launch -- --ignored --exact
 
-          echo "=== Searching for .app bundle and packaging to tar.gz ==="
-          find . -name "Whisper Meeting Assistant.app" -type d -print | head -n 1 | while read app_path; do
-            app_dir="$(dirname "$app_path")"
-            app_name="$(basename "$app_path")"
-            echo "Packaging $app_name from $app_dir"
-            tar -czf "$GITHUB_WORKSPACE/release-artifacts/Whisper-Meeting-Assistant.app.tar.gz" -C "$app_dir" "$app_name"
-          done
-
-          echo "=== Release Artifacts List ==="
-          ls -lh "$GITHUB_WORKSPACE/release-artifacts"
+      - name: Sign and notarize app and disk image
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY_BASE64: ${{ secrets.APPLE_API_KEY_BASE64 }}
+        run: bash apps/desktop/scripts/sign-release.sh
 
       - name: Publish to GitHub Releases
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ github.ref_name || inputs.tag }}
-          name: "Whisper Meeting Assistant ${{ github.ref_name || inputs.tag }}"
+          tag_name: ${{ inputs.tag || github.ref_name }}
+          name: "Whisper Meeting Assistant ${{ inputs.tag || github.ref_name }}"
           draft: false
           prerelease: false
           generate_release_notes: true
           fail_on_unmatched_files: true
-          files: release-artifacts/*
+          body: |
+            ## What's new
+            - Live Turkish transcription, optional local audio and up to four remote speakers.
+            - A light meeting library with search, favorites, tags and timestamp playback.
+            - Delete a meeting with its audio or remove only the recording.
+
+            **Before upgrading from v0.1.0**, export any transcripts you want to keep. The new SQLite archive starts empty and clears the legacy transcript list. Existing WAV files are not imported.
+
+            macOS 15+ · Apple Silicon. Open the DMG, drag the app to Applications, then launch it.
+            Allow microphone access for your voice and Screen & System Audio Recording for app audio.
+            TinyASR, voice detection and Sortformer are included. No model setup or account required.
+          files: |
+            release-artifacts/Whisper-Meeting-Assistant-arm64.dmg
+            release-artifacts/Whisper-Meeting-Assistant.app.tar.gz
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
@@ -106,11 +120,14 @@ jobs:
   # Job 2: Publish Tauri Plugin to Crates.io
   # ─────────────────────────────────────────────────────────────────────────────
   publish-crate:
+    if: github.event_name == 'workflow_dispatch' && inputs.publish_sdks
     name: Publish to Crates.io
     runs-on: macos-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -126,7 +143,7 @@ jobs:
           if [ "$CURRENT_VERSION" = "$PUBLISHED_VERSION" ]; then
             echo "Version $CURRENT_VERSION is already published to crates.io. Skipping."
           else
-            cargo publish -p tauri-plugin-whisper-core --token "${{ secrets.CARGO_REGISTRY_TOKEN }}"
+            cargo publish -p tauri-plugin-whisper-core
           fi
         env:
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
@@ -135,11 +152,17 @@ jobs:
   # Job 3: Publish React SDK to NPM Registry
   # ─────────────────────────────────────────────────────────────────────────────
   publish-npm:
+    if: github.event_name == 'workflow_dispatch' && inputs.publish_sdks
+    permissions:
+      contents: read
+      id-token: write
     name: Publish to NPM
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Setup Node.js
         uses: actions/setup-node@v4

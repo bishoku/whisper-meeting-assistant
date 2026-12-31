@@ -47,5 +47,51 @@ Thumbs.db
 
 # Environment variables
 .env
-.env.local
-.env.*.local
+.env.*
+!.env.example
+!.env.sample
+.envrc
+.npmrc
+.netrc
+credentials.toml
+credentials.json
+
+# Local signing identities, Apple API keys and certificate requests
+*.[pP]8*
+*.[pP]12*
+*.pfx*
+*.pem*
+*.key
+*.cer
+*.crt
+*.der
+*.certSigningRequest
+*.csr
+*.keychain*
+*.mobileprovision
+*.provisionprofile
+*.base64
+*.b64
+/.secrets/
+secrets.json
+
+# Private meeting data and local release output
+*.wav
+*.m4a
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+recordings/
+*.app/
+*.dmg
+*.app.tar.gz
+/release-artifacts/
+*.log
+
+# Generated model weights
+/apps/desktop/src-tauri/resources/tinyasr/*.gz*
+/apps/desktop/src-tauri/resources/sortformer/*.onnx*
+
+# Local product review
+/urun-raporu/

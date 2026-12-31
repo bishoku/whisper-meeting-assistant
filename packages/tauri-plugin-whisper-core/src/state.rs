@@ -32,6 +32,8 @@ pub enum AudioMessage {
         data: Vec<f32>,
         channel: AudioChannel,
     },
+    /// Timestamp taken in the audio callback, before waiting for inference.
+    Captured { data: Vec<f32>, channel: AudioChannel, end: Instant },
     /// Graceful shutdown signal.
     Stop,
 }
@@ -60,7 +62,9 @@ pub struct RecordingSession {
     pub file_path: PathBuf,
     /// hound WAV writer (i16 PCM, 16 kHz, mono, buffered).
     pub writer: hound::WavWriter<std::io::BufWriter<std::fs::File>>,
-    /// Total i16 samples written so far (used to calculate duration).
+    pub(crate) stereo: Option<crate::timeline::Stereo>,
+    pub(crate) write_error: Option<String>,
+    /// Number of frames, independent of channel count.
     pub sample_count: u64,
     /// Wall-clock time when recording started.
     pub started_at: Instant,
@@ -89,6 +93,7 @@ pub struct WhisperPluginState {
     /// Active ScreenCaptureKit session handle (macOS 15+).
     #[cfg(feature = "screencapturekit")]
     pub sck_handle: Arc<Mutex<Option<crate::sck::SckCaptureHandle>>>,
+    #[cfg(feature = "vad")]
     /// Optional path to Silero VAD model.
     pub vad_model_path: Arc<Mutex<Option<String>>>,
     /// Active disk-based recording session (independent of `stream`).
@@ -104,6 +109,7 @@ impl Default for WhisperPluginState {
             diarization: Arc::new(Mutex::new(None)),
             #[cfg(feature = "screencapturekit")]
             sck_handle: Arc::new(Mutex::new(None)),
+            #[cfg(feature = "vad")]
             vad_model_path: Arc::new(Mutex::new(None)),
             recording: Arc::new(Mutex::new(None)),
         }

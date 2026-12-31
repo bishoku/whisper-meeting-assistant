@@ -1,9 +1,10 @@
 {
   "name": "whisper-meeting-assistant",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "module",
   "scripts": {
+    "prepare:models": "node scripts/prepare-models.mjs",
     "dev": "vite",
     "dev:app": "cargo tauri dev",
     "tauri": "cargo tauri",

@@ -14,7 +14,7 @@ tauri-plugin-whisper = { path = "path/to/tauri-plugin-whisper", features = ["ful
 ### Available Features
 * `metal`: Enables Apple Metal (GPU) acceleration (macOS only).
 * `cuda`: Enables NVIDIA CUDA acceleration (Windows/Linux).
-* `diarization`: Enables speaker diarization (separating who said what) using Pyannote and ERes2NetV2.
+* `diarization`: Enables speaker diarization (separating who said what) using NVIDIA Streaming Sortformer 4spk v2.1.
 * `vad`: Enables Voice Activity Detection using Silero VAD.
 * `screencapturekit`: Enables system audio capture on macOS (requires macOS 13.0+).
 * `full`: Enables all the main features (Diarization, VAD, SCK).
@@ -124,8 +124,6 @@ await invoke('plugin:whisper|push_audio_chunk', {
 });
 ```
 
-## 6. Voice Profiles (Diarization)
+## 6. Speaker labels
 
-If diarization is enabled, the plugin automatically saves voice profiles to `<app_data_dir>/voice_profiles.json`. It will recognize returning speakers across sessions.
-* Rename a speaker in UI? Just map `speaker_0` to `"Ahmet"` in your frontend state (e.g. `localStorage`).
-* Delete a speaker profile? Call `invoke('plugin:whisper|delete_voice_profile', { speakerId: 0 })`.
+Use the Sortformer model directory returned by `plugin:whisper-core|download_diarization_models` with `plugin:whisper-core|load_diarization_model` (argument `modelDir`). Passing null unloads it. Speaker slots are local to one meeting. Keep names and merge aliases in memory and reset them on each new session.

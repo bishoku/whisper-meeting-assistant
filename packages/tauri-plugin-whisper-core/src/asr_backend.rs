@@ -42,10 +42,28 @@ impl Default for DecodingStrategy {
 /// Callback type for real-time partial segment emissions during inference.
 pub type SegmentCallback = Arc<dyn Fn(PartialResultPayload) + Send + Sync + 'static>;
 
+/// Stream times are relative to the first sample delivered to this decoder.
+pub enum StreamEvent {
+    Partial(String),
+    Commit(TranscriptSegment),
+}
+
+pub trait LiveDecoder {
+    fn push(&mut self, pcm: &[f32]) -> Vec<StreamEvent>;
+    fn finish(&mut self) -> Vec<StreamEvent>;
+}
+
+/// A worker-local model handle. Decoders can borrow the same weights.
+pub trait LiveModel {
+    fn decoder(&self) -> Result<Box<dyn LiveDecoder + '_>>;
+}
+
 /// Pluggable backend for speech-to-text inference.
 ///
 /// Implementations must be `Send` so they can be moved into a worker thread.
 pub trait AsrBackend: Send {
+    fn live_model(&self) -> Option<Box<dyn LiveModel>> { None }
+
     /// Load a model from a path. `model_path` is a file for Whisper or a directory for Qwen3-ASR.
     fn load(&mut self, model_path: &Path, use_gpu: bool) -> Result<()>;
 

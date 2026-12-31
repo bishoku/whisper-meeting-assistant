@@ -11,7 +11,6 @@ import type {
   RecordingInfo,
   RecordingTranscript,
   RecordingTranscribeProgressPayload,
-  VoiceProfile,
   BackendType,
 } from './types';
 
@@ -57,18 +56,8 @@ export async function downloadDiarizationModels(): Promise<string> {
   return invoke('plugin:whisper-core|download_diarization_models');
 }
 
-export async function loadDiarizationModel(
-  modelDir: string,
-  maxSpeakers: number = 8,
-): Promise<void> {
-  return invoke('plugin:whisper-core|load_diarization_model', {
-    modelDir,
-    maxSpeakers,
-  });
-}
-
-export async function setDiarizationThreshold(threshold: number): Promise<void> {
-  return invoke('plugin:whisper-core|set_diarization_threshold', { threshold });
+export async function loadDiarizationModel(modelDir: string | null): Promise<void> {
+  return invoke('plugin:whisper-core|load_diarization_model', { modelDir });
 }
 
 export async function getDownloadedModels(): Promise<DownloadedModelsInfo> {
@@ -81,28 +70,6 @@ export async function listBackends(): Promise<string[]> {
 
 export async function downloadQwen3Model(): Promise<string> {
   return invoke('plugin:whisper-core|download_qwen3_model');
-}
-
-// ================= Voice Profile & Speaker Commands =================
-
-export async function getVoiceProfiles(): Promise<VoiceProfile[]> {
-  return invoke('plugin:whisper-core|get_voice_profiles');
-}
-
-export async function renameVoiceProfile(speakerId: number, name: string): Promise<void> {
-  return invoke('plugin:whisper-core|rename_voice_profile', { speakerId, name });
-}
-
-export async function deleteVoiceProfile(speakerId: number): Promise<void> {
-  return invoke('plugin:whisper-core|delete_voice_profile', { speakerId });
-}
-
-export async function clearVoiceProfiles(): Promise<void> {
-  return invoke('plugin:whisper-core|clear_voice_profiles');
-}
-
-export async function mergeSpeakers(targetSpeakerId: number, sourceSpeakerId: number): Promise<void> {
-  return invoke('plugin:whisper-core|merge_speakers', { targetSpeakerId, sourceSpeakerId });
 }
 
 // ================= ScreenCaptureKit System Audio Commands =================

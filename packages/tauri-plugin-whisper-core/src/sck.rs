@@ -77,6 +77,14 @@ pub struct CapturableApp {
     pub is_meeting_app: bool,
 }
 
+#[cfg(feature = "screencapturekit")]
+impl CapturableApp {
+    pub fn new(name: String, bundle_id: String) -> Self {
+        let is_meeting_app = MEETING_APPS.iter().any(|(id, _)| *id == bundle_id);
+        Self { name, bundle_id, is_meeting_app }
+    }
+}
+
 // ── List running apps ─────────────────────────────────────────────────────────
 
 /// Returns all running apps that SCK can capture audio from.
@@ -84,8 +92,6 @@ pub struct CapturableApp {
 #[cfg(feature = "screencapturekit")]
 pub fn list_capturable_apps() -> Result<Vec<CapturableApp>, String> {
     if !has_screen_capture_permission() {
-        // Explicitly trigger the macOS permission prompt / register app in System Settings
-        request_screen_capture_permission();
         return Err("permission_denied: Ekran ve Sistem Sesi Kaydı izni gerekli.".into());
     }
 
@@ -98,10 +104,7 @@ pub fn list_capturable_apps() -> Result<Vec<CapturableApp>, String> {
         .map(|app| {
             let bundle_id = app.bundle_identifier().to_string();
             let name = app.application_name().to_string();
-            let is_meeting_app = MEETING_APPS
-                .iter()
-                .any(|(id, _)| *id == bundle_id.as_str());
-            CapturableApp { name, bundle_id, is_meeting_app }
+            CapturableApp::new(name, bundle_id)
         })
         .collect();
 
@@ -152,8 +155,6 @@ impl SckCaptureHandle {
 struct ChannelAudioHandler {
     sender:  std::sync::mpsc::Sender<AudioMessage>,
     channel: crate::state::AudioChannel,
-    buf:     Mutex<Vec<f32>>,
-    chunk_n: usize,  // how many f32 samples per chunk (200ms @ 16kHz = 3200)
 }
 
 #[cfg(feature = "screencapturekit")]
@@ -161,13 +162,10 @@ impl ChannelAudioHandler {
     fn new(
         sender: std::sync::mpsc::Sender<AudioMessage>,
         channel: crate::state::AudioChannel,
-        chunk_n: usize,
     ) -> Self {
         Self {
             sender,
             channel,
-            buf: Mutex::new(Vec::with_capacity(chunk_n * 2)),
-            chunk_n,
         }
     }
 
@@ -197,18 +195,9 @@ impl ChannelAudioHandler {
             return;
         }
 
-        let mut guard = self.buf.lock().unwrap();
-        guard.extend_from_slice(&out);
-
-        while guard.len() >= self.chunk_n {
-            let chunk: Vec<f32> = guard.drain(..self.chunk_n).collect();
-            if self.sender.send(AudioMessage::Chunk {
-                data: chunk,
-                channel: self.channel,
-            }).is_err() {
-                // Worker gone — stop silently.
-            }
-        }
+        let _ = self.sender.send(AudioMessage::Captured {
+            data: out, channel: self.channel, end: std::time::Instant::now(),
+        });
     }
 }
 
@@ -281,9 +270,7 @@ pub fn start_sck_capture(
         config = config.with_captures_microphone(true);
     }
 
-    // 200ms chunks at 16kHz = 3200 samples
-    let chunk_n = 16_000 * 200 / 1000;
-    let sys_handler = ChannelAudioHandler::new(sender.clone(), crate::state::AudioChannel::System, chunk_n);
+    let sys_handler = ChannelAudioHandler::new(sender.clone(), crate::state::AudioChannel::System);
 
     let mut stream = SCStream::new(&filter, &config);
 
@@ -291,7 +278,7 @@ pub fn start_sck_capture(
     stream.add_output_handler(sys_handler, SCStreamOutputType::Audio);
 
     if capture_mic {
-        let mic_handler = ChannelAudioHandler::new(sender, crate::state::AudioChannel::Mic, chunk_n);
+        let mic_handler = ChannelAudioHandler::new(sender, crate::state::AudioChannel::Mic);
         stream.add_output_handler(mic_handler, SCStreamOutputType::Microphone);
     }
 

@@ -1,3 +1,5 @@
+mod meetings;
+mod tiny;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
@@ -33,12 +35,14 @@ fn start_capture(app_handle: AppHandle, capture_state: tauri::State<'_, AudioCap
     running.store(true, Ordering::SeqCst);
 
     let app = app_handle.clone();
+    let (ready, result) = std::sync::mpsc::channel();
 
     // Spawn a dedicated thread that owns the cpal::Stream.
     let handle = std::thread::Builder::new()
         .name("audio-capture".into())
         .spawn(move || {
-            if let Err(e) = run_capture(app, running.clone()) {
+            if let Err(e) = run_capture(app, running.clone(), &ready) {
+                let _ = ready.send(Err(e.clone()));
                 log::error!("audio capture error: {e}");
             }
             running.store(false, Ordering::SeqCst);
@@ -46,24 +50,18 @@ fn start_capture(app_handle: AppHandle, capture_state: tauri::State<'_, AudioCap
         .map_err(|e| e.to_string())?;
 
     *capture_state.thread.lock().unwrap() = Some(handle);
-    Ok(())
+    result.recv().map_err(|e|e.to_string())?
 }
 
 /// Runs on the capture thread — creates the cpal stream and blocks
 /// until `running` is set to false.
-fn run_capture(app: AppHandle, running: Arc<AtomicBool>) -> Result<(), String> {
+fn run_capture(app: AppHandle, running: Arc<AtomicBool>, ready: &std::sync::mpsc::Sender<Result<(),String>>) -> Result<(), String> {
     let host = cpal::default_host();
     let device = host.default_input_device().ok_or("No input device found")?;
     let config = device.default_input_config().map_err(|e| e.to_string())?;
 
     let sample_rate = config.sample_rate().0;
     let channels = config.channels() as usize;
-
-    let target_rate: usize = 16_000;
-    let chunk_samples: usize = target_rate * 200 / 1000; // 3200 samples = 200ms
-
-    let source_rate = sample_rate as f64;
-    let target_rate_f64 = target_rate as f64;
 
     let sender = {
         let state = app.state::<WhisperPluginState>();
@@ -72,43 +70,17 @@ fn run_capture(app: AppHandle, running: Arc<AtomicBool>) -> Result<(), String> {
     }
     .ok_or("Whisper stream is not active. Call start_stream first.")?;
 
-    let mut buffer: Vec<f32> = Vec::with_capacity(chunk_samples * 2);
+    let mut resampler = MicResampler::default();
 
     let stream = device
         .build_input_stream(
             &config.into(),
             move |data: &[f32], _: &cpal::InputCallbackInfo| {
-                // Downmix to mono.
-                let mono: Vec<f32> = data
-                    .chunks(channels)
-                    .map(|frame| frame.iter().sum::<f32>() / channels as f32)
-                    .collect();
-
-                // Linear resampling → 16 kHz.
-                let ratio = target_rate_f64 / source_rate;
-                let resampled_len = (mono.len() as f64 * ratio) as usize;
-                let mut resampled = Vec::with_capacity(resampled_len);
-                for i in 0..resampled_len {
-                    let src_idx = i as f64 / ratio;
-                    let idx = src_idx as usize;
-                    let frac = (src_idx - idx as f64) as f32;
-                    let sample = if idx + 1 < mono.len() {
-                        mono[idx] * (1.0 - frac) + mono[idx + 1] * frac
-                    } else if idx < mono.len() {
-                        mono[idx]
-                    } else {
-                        0.0
-                    };
-                    resampled.push(sample);
-                }
-
-                // Accumulate and push full chunks to whisper.
-                buffer.extend_from_slice(&resampled);
-
-                while buffer.len() >= chunk_samples {
-                    let chunk: Vec<f32> = buffer.drain(..chunk_samples).collect();
-                    let _ = sender.send(AudioMessage::Chunk {
-                        data: chunk,
+                let end = std::time::Instant::now();
+                let data = resampler.convert(data, channels, sample_rate);
+                if !data.is_empty() {
+                    let _ = sender.send(AudioMessage::Captured {
+                        data, end,
                         channel: tauri_plugin_whisper_core::state::AudioChannel::Mic,
                     });
                 }
@@ -122,6 +94,7 @@ fn run_capture(app: AppHandle, running: Arc<AtomicBool>) -> Result<(), String> {
 
     stream.play().map_err(|e| e.to_string())?;
 
+    let _ = ready.send(Ok(()));
     // Block this thread until told to stop.
     while running.load(Ordering::SeqCst) {
         std::thread::sleep(std::time::Duration::from_millis(100));
@@ -144,12 +117,83 @@ fn stop_capture(capture_state: tauri::State<'_, AudioCaptureState>) -> Result<()
     Ok(())
 }
 
+// Listing running applications is independent of capture authorization. The
+// actual recording path still requires a ScreenCaptureKit content filter.
+#[command]
+fn running_audio_apps(app: AppHandle) -> Vec<tauri_plugin_whisper_core::sck::CapturableApp> {
+    #[cfg(target_os = "macos")]
+    {
+        use objc2_app_kit::{NSWorkspace, NSApplicationActivationPolicy};
+        let running = NSWorkspace::sharedWorkspace().runningApplications();
+        return running.iter().filter(|a| a.activationPolicy() == NSApplicationActivationPolicy::Regular)
+            .filter_map(|a| {
+                let bundle_id = a.bundleIdentifier()?.to_string();
+                if bundle_id == app.config().identifier { return None; }
+                let name = a.localizedName()?.to_string();
+                Some(tauri_plugin_whisper_core::sck::CapturableApp::new(name, bundle_id))
+            }).collect();
+    }
+    #[cfg(not(target_os = "macos"))]
+    Vec::new()
+}
+
+#[command]
+async fn open_capture_settings() -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        let status = std::process::Command::new("/usr/bin/open")
+            .arg("x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")
+            .status().map_err(|e| e.to_string())?;
+        if status.success() { return Ok(()); }
+    }
+    Err("Sistem Ayarları açılamadı. Gizlilik ve Güvenlik → Ekran ve Sistem Sesi Kaydı bölümünü açın.".into())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_whisper_core::init())
+        .setup(|app| {
+            app.manage(meetings::Archive::open(&app.path().app_data_dir()?).map_err(std::io::Error::other)?);
+            Ok(())
+        })
         .manage(AudioCaptureState::default())
-        .invoke_handler(tauri::generate_handler![start_capture, stop_capture])
+        .invoke_handler(tauri::generate_handler![meetings::audio_chunk, meetings::create_meeting, meetings::save_meeting, meetings::list_meetings, meetings::delete_meeting, start_capture, stop_capture, running_audio_apps, open_capture_settings, tiny::load_meeting_models])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
+}
+
+// Carry fractional position across callbacks, including 44.1 kHz input.
+#[derive(Default)]
+struct MicResampler {
+    phase: u64,
+    last: Option<f32>,
+}
+
+impl MicResampler {
+    fn convert(&mut self, data: &[f32], channels: usize, rate: u32) -> Vec<f32> {
+        let mut out = Vec::with_capacity(data.len() / channels);
+        for frame in data.chunks_exact(channels) {
+            let sample = frame.iter().sum::<f32>() / channels as f32;
+            let prior = self.last.replace(sample).unwrap_or(sample);
+            self.phase += 16000;
+            while self.phase >= rate as u64 {
+                self.phase -= rate as u64;
+                out.push(sample + (prior - sample) * (self.phase as f32 / 16000.0));
+            }
+        }
+        out
+    }
+}
+
+#[test]
+fn resampling_is_independent_of_callback_sizes() {
+    for rate in [44100, 48000] {
+        let data: Vec<_> = (0..rate).map(|i| (i as f32 * 0.1).sin()).collect();
+        let reference = MicResampler::default().convert(&data, 1, rate);
+        let mut r = MicResampler::default();
+        let actual: Vec<_> = data.chunks(127).flat_map(|c| r.convert(c, 1, rate)).collect();
+        assert_eq!(actual.len(), 16000);
+        assert_eq!(actual, reference);
+    }
 }

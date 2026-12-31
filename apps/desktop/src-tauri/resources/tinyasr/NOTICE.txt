@@ -1,0 +1,5 @@
+TinyASR (Telegram) — Apache License 2.0, see LICENSE.
+Unmodified Rust source, Cargo.toml, README and license from
+https://github.com/dkaraush/tinyasr/tree/c2e03f26442ab2e4b9e14c3919a85eede2f86d84
+Models tr-az.tzf.gz and silero_vad.onnx.gz from
+https://huggingface.co/TelegramMessenger/TinyASR/tree/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models

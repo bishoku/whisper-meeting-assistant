@@ -1,11 +1,11 @@
 {
   "productName": "Whisper Meeting Assistant",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "identifier": "com.bishokudev.meetingassistant",
   "build": {
-    "beforeDevCommand": "npm run dev",
+    "beforeDevCommand": "npm run prepare:models && npm run dev",
     "devUrl": "http://localhost:5173",
-    "beforeBuildCommand": "npm run build",
+    "beforeBuildCommand": "npm run prepare:models && npm run build",
     "frontendDist": "../dist"
   },
   "app": {
@@ -27,6 +27,7 @@
   },
   "bundle": {
     "active": true,
+    "resources": ["resources/tinyasr/", "resources/sortformer/"],
     "targets": ["app", "dmg"],
     "icon": [
       "icons/32x32.png",
@@ -36,6 +37,8 @@
       "icons/icon.ico"
     ],
     "macOS": {
+      "minimumSystemVersion": "15.0",
+      "entitlements": "Entitlements.plist",
       "infoPlist": "Info.plist"
     }
   },

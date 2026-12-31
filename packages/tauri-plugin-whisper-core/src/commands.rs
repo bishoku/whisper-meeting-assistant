@@ -5,8 +5,8 @@ use std::sync::{mpsc, Arc};
 use log::info;
 use tauri::{command, AppHandle, Manager, Runtime, State};
 
-use crate::asr_backend::AsrBackend;
-use crate::backends;
+#[cfg(feature = "whisper")]
+use crate::{asr_backend::AsrBackend, backends};
 use crate::error::{Result, WhisperError};
 use crate::state::{AudioContext, AudioMessage, StreamHandle, WhisperPluginState, RecordingSession};
 use crate::worker;
@@ -16,6 +16,13 @@ use crate::worker;
 // load_model
 // ──────────────────────────────────────────────────────────────────────
 
+#[cfg(not(feature = "whisper"))]
+#[command]
+pub fn load_model() -> Result<()> {
+    Err(WhisperError::ModelLoadFailed("Whisper support is disabled".into()))
+}
+
+#[cfg(feature = "whisper")]
 #[command]
 pub fn load_model(
     model_path: String,
@@ -43,130 +50,28 @@ pub fn load_model(
     Ok(())
 }
 
-#[cfg(feature = "diarization")]
 #[command]
-pub fn load_diarization_model<R: tauri::Runtime>(
+pub async fn load_diarization_model(
     model_dir: Option<String>,
-    max_speakers: Option<usize>,
-    threshold: Option<f32>,
-    state: State<'_, WhisperPluginState>,
-    app_handle: tauri::AppHandle<R>,
-) -> Result<()> {
-    let mut guard = state.diarization.lock().expect("diarization mutex poisoned");
-    match model_dir {
-        Some(dir) if !dir.trim().is_empty() => {
-            let max_spk = max_speakers.unwrap_or(8);
-            let th = threshold.unwrap_or(0.70);
-            use crate::diarization::pipeline::{DiarizationPipeline, SpeakerProfile};
-            use std::path::Path;
-            use tauri::Manager;
-            
-            let mut pipeline = DiarizationPipeline::with_threshold(
-                Path::new(&dir),
-                max_spk,
-                th,
-            )?;
-
-            // Auto-load profiles from disk
-            if let Ok(app_data) = app_handle.path().app_data_dir() {
-                let profiles_path = app_data.join("voice_profiles.json");
-                if profiles_path.exists() {
-                    if let Ok(json) = std::fs::read_to_string(&profiles_path) {
-                        if let Ok(profiles) = serde_json::from_str::<Vec<SpeakerProfile>>(&json) {
-                            pipeline.set_known_speakers(profiles);
-                            info!("stt: loaded persistent voice profiles from disk.");
-                        }
-                    }
-                }
-            }
-
-            *guard = Some(pipeline);
-            info!("stt: diarization pipeline loaded successfully from '{dir}' (threshold={th})");
-        }
-        _ => {
-            *guard = None;
-            info!("stt: diarization pipeline disabled/unloaded");
-        }
-    }
-    Ok(())
-}
-
-#[cfg(not(feature = "diarization"))]
-#[command]
-pub fn load_diarization_model<R: tauri::Runtime>(
-    _model_dir: Option<String>,
-    _max_speakers: Option<usize>,
-    _threshold: Option<f32>,
-    _state: State<'_, WhisperPluginState>,
-    _app_handle: tauri::AppHandle<R>,
-) -> Result<()> {
-    Err(WhisperError::ModelLoadFailed("diarization feature not compiled".into()))
-}
-
-#[cfg(feature = "diarization")]
-#[command]
-pub fn set_diarization_threshold(
-    threshold: f32,
     state: State<'_, WhisperPluginState>,
 ) -> Result<()> {
-    let mut guard = state.diarization.lock().expect("diarization mutex poisoned");
-    if let Some(pipe) = guard.as_mut() {
-        pipe.set_threshold(threshold);
-        info!("stt: diarization threshold updated to {threshold}");
+    #[cfg(feature = "diarization")]
+    {
+        use crate::diarization::pipeline::DiarizationPipeline;
+        let pipeline = match model_dir.filter(|dir| !dir.is_empty()) {
+            Some(dir) => Some(tauri::async_runtime::spawn_blocking(move ||
+                DiarizationPipeline::new(std::path::Path::new(&dir))
+            ).await.map_err(|e| WhisperError::ModelLoadFailed(e.to_string()))??),
+            None => None,
+        };
+        *state.diarization.lock().expect("diarization mutex poisoned") = pipeline;
+        Ok(())
     }
-    Ok(())
-}
-
-#[cfg(not(feature = "diarization"))]
-#[command]
-pub fn set_diarization_threshold(
-    _threshold: f32,
-    _state: State<'_, WhisperPluginState>,
-) -> Result<()> {
-    Ok(())
-}
-
-#[cfg(feature = "diarization")]
-#[command]
-pub fn merge_speakers<R: tauri::Runtime>(
-    source_speaker: String,
-    target_speaker: String,
-    state: State<'_, WhisperPluginState>,
-    app_handle: tauri::AppHandle<R>,
-) -> Result<()> {
-    use tauri::Manager;
-    let parse_id = |s: &str| -> Option<usize> {
-        s.strip_prefix("speaker_")
-            .and_then(|num| num.parse::<usize>().ok())
-    };
-    if let (Some(s_id), Some(t_id)) = (parse_id(&source_speaker), parse_id(&target_speaker)) {
-        let mut guard = state.diarization.lock().expect("diarization mutex poisoned");
-        if let Some(pipe) = guard.as_mut() {
-            pipe.merge_speakers(s_id, t_id);
-            log::info!("stt: merged speaker {source_speaker} into {target_speaker}");
-            
-            // Save to disk immediately
-            let profiles = pipe.get_known_speakers();
-            if let Ok(app_data) = app_handle.path().app_data_dir() {
-                let profiles_path = app_data.join("voice_profiles.json");
-                if let Ok(json) = serde_json::to_string_pretty(&profiles) {
-                    let _ = std::fs::write(&profiles_path, json);
-                }
-            }
-        }
+    #[cfg(not(feature = "diarization"))]
+    {
+        let _ = (model_dir, state);
+        Err(WhisperError::ModelLoadFailed("diarization feature not compiled".into()))
     }
-    Ok(())
-}
-
-#[cfg(not(feature = "diarization"))]
-#[command]
-pub fn merge_speakers<R: tauri::Runtime>(
-    _source_speaker: String,
-    _target_speaker: String,
-    _state: State<'_, WhisperPluginState>,
-    _app_handle: tauri::AppHandle<R>,
-) -> Result<()> {
-    Ok(())
 }
 
 // ──────────────────────────────────────────────────────────────────────
@@ -193,27 +98,12 @@ pub fn start_stream<R: Runtime>(
     let backend_arc = Arc::clone(&state.backend);
     #[cfg(feature = "diarization")]
     let diarization_arc = {
-        use tauri::Manager;
-        let mut d_guard = state.diarization.lock().expect("diarization mutex poisoned");
-        if let Some(pipe) = d_guard.as_mut() {
-            // Preserve existing profiles across sessions.
-            // If the active pipeline has no profiles in memory yet, auto-load from disk.
-            if pipe.get_known_speakers().is_empty() {
-                if let Ok(app_data) = app_handle.path().app_data_dir() {
-                    let profiles_path = app_data.join("voice_profiles.json");
-                    if profiles_path.exists() {
-                        if let Ok(json) = std::fs::read_to_string(&profiles_path) {
-                            if let Ok(profiles) = serde_json::from_str::<Vec<crate::diarization::pipeline::SpeakerProfile>>(&json) {
-                                pipe.set_known_speakers(profiles);
-                                info!("stt: loaded persistent voice profiles on stream start.");
-                            }
-                        }
-                    }
-                }
-            }
+        if let Some(pipe) = state.diarization.lock().expect("diarization mutex poisoned").as_mut() {
+            pipe.reset();
         }
         Arc::clone(&state.diarization)
     };
+    #[cfg(feature = "vad")]
     let vad_model_path = state.vad_model_path.lock().unwrap().clone();
     let recording_arc = Arc::clone(&state.recording);
 
@@ -227,6 +117,7 @@ pub fn start_stream<R: Runtime>(
                 context,
                 #[cfg(feature = "diarization")]
                 diarization_arc,
+                #[cfg(feature = "vad")]
                 vad_model_path,
                 recording_arc,
             );
@@ -277,9 +168,7 @@ pub fn push_audio_chunk(
 /// After this call, the stream handle is cleared and a new stream can be
 /// started.
 #[command]
-pub fn stop_stream<R: tauri::Runtime>(state: State<'_, WhisperPluginState>, app_handle: tauri::AppHandle<R>) -> Result<()> {
-    #[cfg(not(feature = "diarization"))]
-    let _ = &app_handle;
+pub fn stop_stream(state: State<'_, WhisperPluginState>) -> Result<()> {
 
     let mut stream_guard = state.stream.lock().expect("stream mutex poisoned");
     let mut stream = stream_guard.take().ok_or(WhisperError::StreamNotActive)?;
@@ -290,28 +179,6 @@ pub fn stop_stream<R: tauri::Runtime>(state: State<'_, WhisperPluginState>, app_
     // Wait for the worker to finish.
     if let Some(handle) = stream.worker.take() {
         let _ = handle.join();
-    }
-
-    // Save diarization profiles persistently
-    #[cfg(feature = "diarization")]
-    {
-        use tauri::Manager;
-        let guard = state.diarization.lock().expect("mutex poisoned");
-        if let Some(pipeline) = guard.as_ref() {
-            let profiles = pipeline.get_known_speakers();
-            if !profiles.is_empty() {
-                if let Ok(app_data) = app_handle.path().app_data_dir() {
-                    let profiles_path = app_data.join("voice_profiles.json");
-                    std::fs::create_dir_all(profiles_path.parent().unwrap()).ok();
-                    if let Ok(json) = serde_json::to_string_pretty(&profiles) {
-                        std::fs::write(&profiles_path, json).ok();
-                        info!("stt: saved {} voice profiles to disk.", profiles.len());
-                    }
-                }
-            } else {
-                info!("stt: stream had no active speaker profiles; existing disk profiles preserved.");
-            }
-        }
     }
 
     info!("whisper: stream stopped");
@@ -325,10 +192,7 @@ pub fn stop_stream<R: tauri::Runtime>(state: State<'_, WhisperPluginState>, app_
 #[command]
 #[allow(clippy::vec_init_then_push)]
 pub fn list_backends() -> Vec<String> {
-    let mut backends = Vec::new();
-    #[cfg(feature = "whisper")]
-    backends.push("whisper".to_string());
-    backends
+    vec![#[cfg(feature = "whisper")] "whisper".to_string()]
 }
 
 // ──────────────────────────────────────────────────────────────────────
@@ -349,7 +213,9 @@ pub async fn download_model<R: Runtime>(
     model_id: String,
     app_handle: AppHandle<R>,
 ) -> Result<String> {
-    // Resolve the models directory inside the app's data dir.
+    if !cfg!(feature = "whisper") {
+        return Err(WhisperError::DownloadFailed("Whisper support is disabled".into()));
+    }
     let models_dir = app_handle
         .path()
         .app_data_dir()
@@ -393,8 +259,10 @@ pub fn request_screen_capture_permission() -> bool {
 /// Returns all running apps that SCK can capture audio from.
 /// Meeting apps (Teams, Zoom, etc.) are sorted to the top.
 #[command]
-pub fn list_capturable_apps() -> Result<Vec<crate::sck::CapturableApp>> {
-    crate::sck::list_capturable_apps().map_err(WhisperError::InferenceFailed)
+pub async fn list_capturable_apps() -> Result<Vec<crate::sck::CapturableApp>> {
+    tauri::async_runtime::spawn_blocking(crate::sck::list_capturable_apps)
+        .await.map_err(|e| WhisperError::InferenceFailed(e.to_string()))?
+        .map_err(WhisperError::InferenceFailed)
 }
 
 /// Start capturing system audio from `bundle_id` + microphone via ScreenCaptureKit.
@@ -446,6 +314,7 @@ pub fn stop_sck_capture(state: State<'_, WhisperPluginState>) -> Result<()> {
 // Silero VAD commands
 // ──────────────────────────────────────────────────────────────────────
 
+#[cfg(feature = "vad")]
 /// Configures or loads the Silero VAD ONNX model path.
 /// Pass `None` or `null` to disable VAD and fallback to continuous streaming.
 #[command]
@@ -458,183 +327,7 @@ pub fn load_vad_model(
     Ok(())
 }
 
-#[derive(serde::Serialize)]
-pub struct VoiceProfileMeta {
-    pub id: usize,
-    pub name: Option<String>,
-    pub sample_count: usize,
-    pub is_verified: bool,
-}
-
-#[cfg(feature = "diarization")]
-#[command]
-pub fn get_voice_profiles<R: tauri::Runtime>(
-    state: State<'_, WhisperPluginState>,
-    app_handle: tauri::AppHandle<R>,
-) -> Result<Vec<VoiceProfileMeta>> {
-    use tauri::Manager;
-    let mut profiles = vec![];
-    
-    // First try to get from active pipeline
-    let guard = state.diarization.lock().expect("mutex poisoned");
-    if let Some(pipeline) = guard.as_ref() {
-        profiles = pipeline.get_known_speakers();
-    }
-    
-    // If in-memory pipeline has no profiles, check persistent disk
-    if profiles.is_empty() {
-        if let Ok(app_data) = app_handle.path().app_data_dir() {
-            let profiles_path = app_data.join("voice_profiles.json");
-            if profiles_path.exists() {
-                if let Ok(json) = std::fs::read_to_string(&profiles_path) {
-                    if let Ok(disk_profiles) = serde_json::from_str::<Vec<crate::diarization::pipeline::SpeakerProfile>>(&json) {
-                        profiles = disk_profiles;
-                    }
-                }
-            }
-        }
-    }
-    
-    let meta = profiles.into_iter().map(|p| VoiceProfileMeta {
-        id: p.speaker_id,
-        name: p.name,
-        sample_count: p.sample_count,
-        is_verified: p.is_verified,
-    }).collect();
-    
-    Ok(meta)
-}
-
-#[cfg(not(feature = "diarization"))]
-#[command]
-pub fn get_voice_profiles() -> Result<Vec<VoiceProfileMeta>> {
-    Ok(vec![])
-}
-
-#[cfg(feature = "diarization")]
-#[command]
-pub fn delete_voice_profile<R: tauri::Runtime>(
-    speaker_id: usize,
-    state: State<'_, WhisperPluginState>,
-    app_handle: tauri::AppHandle<R>,
-) -> Result<()> {
-    use tauri::Manager;
-    
-    // 1. Update active pipeline if loaded
-    let mut guard = state.diarization.lock().expect("mutex poisoned");
-    if let Some(pipeline) = guard.as_mut() {
-        let mut profiles = pipeline.get_known_speakers();
-        profiles.retain(|p| p.speaker_id != speaker_id);
-        pipeline.set_known_speakers(profiles);
-    }
-    
-    // 2. Always update disk directly
-    if let Ok(app_data) = app_handle.path().app_data_dir() {
-        let profiles_path = app_data.join("voice_profiles.json");
-        if profiles_path.exists() {
-            if let Ok(json) = std::fs::read_to_string(&profiles_path) {
-                if let Ok(mut disk_profiles) = serde_json::from_str::<Vec<crate::diarization::pipeline::SpeakerProfile>>(&json) {
-                    disk_profiles.retain(|p| p.speaker_id != speaker_id);
-                    if let Ok(new_json) = serde_json::to_string_pretty(&disk_profiles) {
-                        std::fs::write(&profiles_path, new_json).ok();
-                    }
-                }
-            }
-        }
-    }
-    
-    Ok(())
-}
-
-#[cfg(not(feature = "diarization"))]
-#[command]
-pub fn delete_voice_profile<R: tauri::Runtime>(
-    _speaker_id: usize,
-    _state: State<'_, WhisperPluginState>,
-    _app_handle: tauri::AppHandle<R>,
-) -> Result<()> {
-    Ok(())
-}
-
-#[cfg(feature = "diarization")]
-#[command]
-pub fn clear_voice_profiles<R: tauri::Runtime>(
-    state: State<'_, WhisperPluginState>,
-    app_handle: tauri::AppHandle<R>,
-) -> Result<()> {
-    use tauri::Manager;
-    let mut guard = state.diarization.lock().expect("mutex poisoned");
-    if let Some(pipeline) = guard.as_mut() {
-        pipeline.set_known_speakers(vec![]);
-    }
-    // Always clear from disk
-    if let Ok(app_data) = app_handle.path().app_data_dir() {
-        let profiles_path = app_data.join("voice_profiles.json");
-        let _ = std::fs::remove_file(&profiles_path);
-        let _ = std::fs::write(&profiles_path, "[]");
-        info!("stt: cleared all voice profiles from memory and disk.");
-    }
-    Ok(())
-}
-
-#[cfg(not(feature = "diarization"))]
-#[command]
-pub fn clear_voice_profiles<R: tauri::Runtime>(
-    _state: State<'_, WhisperPluginState>,
-    _app_handle: tauri::AppHandle<R>,
-) -> Result<()> {
-    Ok(())
-}
-
-#[cfg(feature = "diarization")]
-#[command]
-pub fn rename_voice_profile<R: tauri::Runtime>(
-    speaker_id: usize,
-    name: String,
-    state: State<'_, WhisperPluginState>,
-    app_handle: tauri::AppHandle<R>,
-) -> Result<()> {
-    use tauri::Manager;
-
-    // 1. Update active pipeline if loaded in memory
-    let mut guard = state.diarization.lock().expect("mutex poisoned");
-    if let Some(pipeline) = guard.as_mut() {
-        pipeline.rename_speaker(speaker_id, name.clone());
-    }
-
-    // 2. Update persistent file on disk
-    if let Ok(app_data) = app_handle.path().app_data_dir() {
-        let profiles_path = app_data.join("voice_profiles.json");
-        if profiles_path.exists() {
-            if let Ok(json) = std::fs::read_to_string(&profiles_path) {
-                if let Ok(mut disk_profiles) = serde_json::from_str::<Vec<crate::diarization::pipeline::SpeakerProfile>>(&json) {
-                    if let Some(p) = disk_profiles.iter_mut().find(|p| p.speaker_id == speaker_id) {
-                        p.name = Some(name.clone());
-                        if let Ok(new_json) = serde_json::to_string_pretty(&disk_profiles) {
-                            let _ = std::fs::write(&profiles_path, new_json);
-                            info!("stt: renamed speaker_{speaker_id} to '{name}' in voice_profiles.json");
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    Ok(())
-}
-
-#[cfg(not(feature = "diarization"))]
-#[command]
-pub fn rename_voice_profile<R: tauri::Runtime>(
-    _speaker_id: usize,
-    _name: String,
-    _state: State<'_, WhisperPluginState>,
-    _app_handle: tauri::AppHandle<R>,
-) -> Result<()> {
-    Ok(())
-}
-
-
+#[cfg(feature = "vad")]
 /// Downloads the Silero VAD ONNX model (~2.3 MB) from official source.
 #[command]
 pub async fn download_silero_vad_model<R: Runtime>(
@@ -662,6 +355,7 @@ pub struct DownloadedWhisperModel {
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct DownloadedModelsInfo {
     pub whisper_models: Vec<DownloadedWhisperModel>,
+    #[cfg(feature = "vad")]
     pub vad_model_path: Option<String>,
     pub diarization_model_dir: Option<String>,
 }
@@ -678,6 +372,7 @@ pub async fn get_downloaded_models<R: Runtime>(
         .join("whisper-models");
 
     let mut whisper_models = Vec::new();
+    #[cfg(feature = "vad")]
     let mut vad_model_path = None;
     let mut diarization_model_dir = None;
 
@@ -686,13 +381,16 @@ pub async fn get_downloaded_models<R: Runtime>(
             while let Ok(Some(entry)) = entries.next_entry().await {
                 let fname = entry.file_name().to_string_lossy().into_owned();
                 let full_path = entry.path().to_string_lossy().into_owned();
+                #[cfg(feature = "vad")]
                 if fname == "silero_vad.onnx" {
                     vad_model_path = Some(full_path);
-                } else if fname == "segmentation.onnx" {
-                    if models_dir.join("embedding.onnx").exists() {
+                    continue;
+                }
+                if fname == "sortformer-step.onnx" {
+                    if crate::download::sortformer_ready(&models_dir) {
                         diarization_model_dir = Some(models_dir.to_string_lossy().into_owned());
                     }
-                } else if fname.starts_with("ggml-") && fname.ends_with(".bin") {
+                } else if cfg!(feature = "whisper") && fname.starts_with("ggml-") && fname.ends_with(".bin") {
                     let model_id = fname
                         .trim_start_matches("ggml-")
                         .trim_end_matches(".bin")
@@ -708,6 +406,7 @@ pub async fn get_downloaded_models<R: Runtime>(
 
     Ok(DownloadedModelsInfo {
         whisper_models,
+        #[cfg(feature = "vad")]
         vad_model_path,
         diarization_model_dir,
     })
@@ -754,9 +453,11 @@ pub struct RecordingInfo {
 #[command]
 pub fn start_recording<R: Runtime>(
     output_path: Option<String>,
+    dual_channel: Option<bool>,
     state: State<'_, WhisperPluginState>,
     app_handle: AppHandle<R>,
 ) -> Result<String> {
+    let dual = dual_channel.unwrap_or(false);
     let mut guard = state.recording.lock().expect("recording mutex poisoned");
     if guard.is_some() {
         return Err(WhisperError::InferenceFailed(
@@ -778,7 +479,8 @@ pub fn start_recording<R: Runtime>(
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()
             .as_secs();
-        recordings_dir.join(format!("recording_{ts}.wav"))
+        let prefix = if dual { "recording_dual" } else { "recording" };
+        recordings_dir.join(format!("{prefix}_{ts}.wav"))
     };
 
     // Ensure parent directory exists.
@@ -787,7 +489,7 @@ pub fn start_recording<R: Runtime>(
     }
 
     let spec = hound::WavSpec {
-        channels: 1,
+        channels: if dual { 2 } else { 1 },
         sample_rate: 16_000,
         bits_per_sample: 16,
         sample_format: hound::SampleFormat::Int,
@@ -801,6 +503,8 @@ pub fn start_recording<R: Runtime>(
         file_path,
         writer,
         sample_count: 0,
+        stereo: dual.then(Default::default),
+        write_error: None,
         started_at: std::time::Instant::now(),
     });
 
@@ -829,17 +533,7 @@ pub fn push_recording_chunk(
         .as_mut()
         .ok_or_else(|| WhisperError::InferenceFailed("No active recording. Call start_recording first.".into()))?;
 
-    for &sample in &pcm_data {
-        // Clamp to [-1, 1] before converting to avoid i16 overflow.
-        let s = (sample.clamp(-1.0, 1.0) * i16::MAX as f32) as i16;
-        session
-            .writer
-            .write_sample(s)
-            .map_err(|e| WhisperError::InferenceFailed(format!("WAV write error: {e}")))?;
-        session.sample_count += 1;
-    }
-
-    Ok(())
+    session.write_audio(crate::state::AudioChannel::Mic, &pcm_data, std::time::Instant::now())
 }
 
 // ──────────────────────────────────────────────────────────────────────
@@ -853,10 +547,14 @@ pub fn push_recording_chunk(
 #[command]
 pub fn stop_recording(state: State<'_, WhisperPluginState>) -> Result<RecordingInfo> {
     let mut guard = state.recording.lock().expect("recording mutex poisoned");
-    let session = guard
+    let mut session = guard
         .take()
         .ok_or_else(|| WhisperError::InferenceFailed("No active recording.".into()))?;
 
+    if let Some(err) = session.write_error.take() {
+        return Err(WhisperError::InferenceFailed(err));
+    }
+    session.drain_stereo(true)?;
     let duration_ms = (session.sample_count as f64 / 16_000.0 * 1000.0) as u64;
     let path_str = session.file_path.to_string_lossy().into_owned();
 
@@ -922,6 +620,7 @@ pub async fn transcribe_recording<R: Runtime>(
     let backend_arc = Arc::clone(&state.backend);
     #[cfg(feature = "diarization")]
     let diarization_arc = Arc::clone(&state.diarization);
+    #[cfg(feature = "vad")]
     let vad_model_path = state.vad_model_path.lock().unwrap().clone();
     let lang = language;
     let handle = app_handle.clone();
@@ -934,6 +633,7 @@ pub async fn transcribe_recording<R: Runtime>(
             backend_arc,
             #[cfg(feature = "diarization")]
             diarization_arc,
+            #[cfg(feature = "vad")]
             vad_model_path,
             &handle,
         )
