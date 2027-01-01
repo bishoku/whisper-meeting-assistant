@@ -1,6 +1,6 @@
 [package]
 name = "whisper-meeting-assistant"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2021"
 
 [lib]
@@ -8,6 +8,10 @@ crate-type = ["cdylib", "rlib"]
 name = "whisper_meeting_assistant_lib"
 
 [dependencies]
+tokenizers = {version="0.22.2", default-features=false, features= ["fancy-regex"] }
+ort = { version = "2.0.0-rc.13", features = ["ndarray", "download-binaries"] }
+rustfft = "6.4"
+ring = "0.17"
 tinyasr = { path = "../../../vendor/tinyasr" }
 hound = "3.5"
 flate2 = "1"
@@ -19,7 +23,10 @@ rubato = "0.16"
 log = "0.4"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-reqwest = { version = "0.12", features = ["json"] }
+reqwest = { version = "0.13", default-features = false, features = ["json", "native-tls", "system-proxy"] }
+genai = { version = "=0.7.7", default-features = false }
+futures-util = "0.3"
+tokio = {version="1",features= ["time", "rt", "macros"] }
 rusqlite = "0.37"
 uuid = {version="1",features= ["v4"] }
 

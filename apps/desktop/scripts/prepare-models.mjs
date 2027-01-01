@@ -12,12 +12,36 @@ import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 
 const source = {
+  memory:
+    'Xenova/paraphrase-multilingual-MiniLM-L12-v2/resolve/2c4055b12046f11709e9df2c122e59ffbdc2f900/',
+  wespeaker:
+    'Wespeaker/wespeaker-voxceleb-resnet34/resolve/ff1ac5bca8ef11e90662b879aa923979e0bd277b/',
   tinyasr:
     'TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models/',
   sortformer:
     'ardaminsin/diar_streaming_sortformer_4spk-v2.1-onnx/resolve/a274d1d4033c58f9ba508a4189ecc79995a8d55d/',
 };
 const files = [
+  [
+    'memory',
+    'model_quantized.onnx',
+    '66fc00f5f29afcaff34092e1bdd20008ca3918265a82fb9695a551e510cc4ebc',
+  ],
+  [
+    'memory',
+    'tokenizer.json',
+    'b60b6b43406a48bf3638526314f3d232d97058bc93472ff2de930d43686fa441',
+  ],
+  [
+    'wespeaker',
+    'voxceleb_resnet34.onnx',
+    '9fea6516d7ad6bf0a76c7689f5a49b65d330fad6dde96c91bb4435ffbfe056a1',
+  ],
+  [
+    'tinyasr',
+    'en-ru-uk.tzf.gz',
+    '5215d4e6c90b9c119f1267862d83833ba5b6ea9c28c5df4ebefe4265e26f2f53',
+  ],
   [
     'tinyasr',
     'tr-az.tzf.gz',
@@ -49,6 +73,10 @@ const root = verifyOnly
   ? process.argv[3]
   : fileURLToPath(new URL('../src-tauri/resources/', import.meta.url));
 const notices = [
+  'memory/LICENSE',
+  'memory/NOTICE',
+  'wespeaker/LICENSE',
+  'wespeaker/NOTICE',
   'tinyasr/LICENSE',
   'tinyasr/NOTICE.txt',
   'tinyasr/SILERO-LICENSE.txt',
@@ -59,7 +87,7 @@ const assetPath = (group, name) =>
   join(group, group === 'sortformer' ? 'sortformer-' + name : name);
 // Tauri copies entire resource folders, including local files ignored by Git.
 const allowed = new Set([
-  ...notices.map(name => join(...name.split('/'))),
+  ...notices.map((name) => join(...name.split('/'))),
   ...files.map(([group, name]) => assetPath(group, name)),
 ]);
 for (const group of Object.keys(source)) {
@@ -67,7 +95,9 @@ for (const group of Object.keys(source)) {
   if (!lstatSync(dir).isDirectory()) throw Error('Invalid model directory');
   for (const item of readdirSync(dir, { withFileTypes: true })) {
     if (!item.isFile() || !allowed.has(join(group, item.name)))
-      throw Error('Unexpected file in ' + group + ' resources. Check before packaging.');
+      throw Error(
+        'Unexpected file in ' + group + ' resources. Check before packaging.',
+      );
   }
 }
 for (const notice of notices) {
@@ -81,7 +111,11 @@ for (const [group, name, hash] of files) {
   const temp = path + '.part-' + process.pid;
   try {
     console.log('Preparing', group, name);
-    const url = 'https://huggingface.co/' + source[group] + name;
+    const url =
+      'https://huggingface.co/' +
+      source[group] +
+      (group === 'memory' && name.endsWith('.onnx') ? 'onnx/' : '') +
+      name;
     execFileSync(
       'curl',
       ['-fsSL', '--retry', '3', '--max-time', '1200', url, '-o', temp],
@@ -94,4 +128,4 @@ for (const [group, name, hash] of files) {
     rmSync(temp, { force: true });
   }
 }
-console.log('Verified TinyASR, internal VAD and Sortformer');
+console.log('Verified TinyASR, internal VAD, Sortformer, WeSpeaker and MiniLM');

@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 680 680" width="680" height="680">
+  <defs>
+    <linearGradient id="voice" x1="55" y1="520" x2="568" y2="52" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#7438ec"/>
+      <stop offset=".5" stop-color="#5049dc"/>
+      <stop offset="1" stop-color="#459eff"/>
+    </linearGradient>
+    <linearGradient id="echo" x1="175" y1="410" x2="550" y2="650" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#ba78ff"/>
+      <stop offset="1" stop-color="#6844e9"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#voice)" d="M340 28C146 28 12 148 12 316c0 167 130 286 328 286 44 0 85-6 122-17l112 62c22 12 44-4 39-29l-22-113c50-49 77-114 77-189C668 148 534 28 340 28Z"/>
+  <path fill="url(#echo)" d="M48 453c65 98 225 39 338 15 128-27 195 19 227 150 5 25-17 41-39 29l-112-62c-37 11-78 17-122 17-137 0-243-57-292-149Z"/>
+  <path fill="none" stroke="white" stroke-width="57" stroke-linecap="round" d="M143 290v51m98-143v232m99-310v372m99-255v156m98-109v62"/>
+</svg>

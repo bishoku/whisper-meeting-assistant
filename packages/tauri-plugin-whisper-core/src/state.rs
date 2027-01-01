@@ -208,3 +208,6 @@ pub struct RecordingTranscribeProgressPayload {
     /// Percentage complete (0.0–100.0).
     pub percent: f64,
 }
+
+/// Optional desktop-only consumer. Borrowed system-channel samples never cross IPC.
+pub struct SpeakerTap(pub Box<dyn Fn(&str, &[f32]) + Send + Sync>);

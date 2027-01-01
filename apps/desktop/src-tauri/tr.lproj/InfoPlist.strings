@@ -1,0 +1,2 @@
+"NSMicrophoneUsageDescription" = "Whisper Meeting Assistant konuşmanızı yazıya dökmek ve isterseniz toplantı sesini saklamak için mikrofonu kullanır.";
+"NSScreenCaptureUsageDescription" = "Seçtiğiniz uygulamanın sesini yazıya dökmek için ekran ve sistem sesi kaydı izni gerekir. Görüntü kaydedilmez.";

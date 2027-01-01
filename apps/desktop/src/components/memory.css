@@ -1,0 +1,364 @@
+dialog.memoryDialog {
+  width: min(900px, 94vw);
+  height: min(760px, 92vh);
+  padding: 0;
+  overflow: hidden;
+}
+.memoryDialog > .x {
+  top: 17px;
+  right: 16px;
+  padding: 8px;
+}
+.memory {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-height: 0;
+  height: 100%;
+  padding: 16px 24px;
+  overflow: auto;
+}
+.memory > * {
+  flex: none;
+}
+.memoryTabs,
+.memoryFilters,
+.memoryManagePanel,
+.memorySharing,
+.memoryHint,
+.memoryHint span,
+.memoryExamples {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.memoryTabs {
+  padding: 0 38px 14px 0;
+  border-bottom: 1px solid var(--line);
+  gap: 4px;
+}
+.memoryTabs button {
+  border-color: transparent;
+  padding: 9px 12px;
+  color: #55617a;
+}
+.memoryTabs button[aria-pressed='true'],
+.memoryCite,
+.researchAction {
+  color: #443ccb;
+  background: #eeedff;
+}
+.memoryTabs .memoryManage {
+  padding: 8px;
+}
+.memoryStatus {
+  margin-left: auto;
+  font-size: 12px;
+  color: #596784;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  text-align: right;
+}
+.memoryStatus::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  flex: none;
+  background: #99a2b3;
+  border-radius: 100%;
+}
+.memoryStatus.ready::before {
+  background: #18a37e;
+}
+.memoryStatus.failed::before,
+.memoryStatus.working::before {
+  background: #e9a137;
+}
+.memoryManagePanel {
+  border-radius: 12px;
+  padding: 10px;
+  background: #f6f7fb;
+  justify-content: flex-end;
+  font-size: 13px;
+}
+.memoryManagePanel span {
+  margin-right: auto;
+}
+.memoryManagePanel button {
+  padding: 8px 10px;
+}
+.memoryManagePanel button.danger {
+  color: #b02e44;
+  background: white;
+  border: 1px solid #f2cdd6;
+}
+.memory :is(input, select) {
+  margin: 0;
+  padding: 9px 12px;
+  height: 38px;
+  font-size: 14px;
+  border-radius: 9px;
+}
+.memory :is(input, select, button):focus-visible {
+  outline: 2px solid #9994ef;
+  outline-offset: 1px;
+}
+.memoryFilters > * {
+  min-width: 0;
+  flex: 1;
+}
+.memoryProvider label {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 12px;
+  color: #596784;
+  font-weight: 550;
+}
+.memoryProvider label:nth-child(2) {
+  flex: 1.45;
+}
+.memoryProvider :is(input, select) {
+  color: #1a243b;
+  text-overflow: ellipsis;
+}
+.memorySelect {
+  position: relative;
+}
+.memorySelect select {
+  appearance: none;
+  -webkit-appearance: none;
+  padding-right: 34px;
+}
+.memorySelect svg {
+  position: absolute;
+  right: 11px;
+  top: 10px;
+  color: #697493;
+  pointer-events: none;
+}
+.memoryFeed {
+  flex: 1;
+  min-height: 108px;
+  overflow: auto;
+  background: #f6f8fd;
+  border-radius: 14px;
+  padding: 12px;
+  overflow-wrap: anywhere;
+}
+.memoryFeed small {
+  display: block;
+  margin: 5px 0;
+}
+.memoryFeed > p {
+  padding: 24px;
+  color: #586685;
+  text-align: center;
+}
+.memoryChat {
+  background: linear-gradient(160deg, #f5f6ff, #f7f9fc);
+  border: 1px solid #ebedf7;
+}
+.memoryEmpty {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  text-align: center;
+  min-height: 100%;
+  gap: 10px;
+  color: #5d6882;
+}
+.memory > .memoryEmpty {
+  flex: 1;
+  min-height: 0;
+}
+.memoryEmpty h2 {
+  font-size: 20px;
+  letter-spacing: -0.4px;
+  color: #202946;
+  margin: 0;
+}
+.memoryMark {
+  padding: 12px;
+  border-radius: 16px;
+  background: white;
+  color: var(--accent);
+  box-shadow: 0 3px 15px #5449ce13;
+  display: inline-flex;
+  margin-bottom: 4px;
+}
+.memoryExamples {
+  justify-content: center;
+  flex-wrap: wrap;
+  margin-top: 10px;
+}
+.memoryExamples button {
+  padding: 9px 12px;
+  color: #424b70;
+  white-space: normal;
+}
+.memoryExamples svg {
+  color: #7574b0;
+}
+.memoryCite {
+  padding: 3px 6px;
+  font-size: 12px;
+}
+.memorySharing {
+  background: #f4f4ff;
+  border: 1px solid #dbd9fa;
+  border-radius: 12px;
+  padding: 12px;
+  line-height: 1.45;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.memorySharing svg {
+  color: var(--accent);
+}
+.memorySharing div {
+  flex: 1;
+}
+.memorySharing code {
+  color: #4741a8;
+}
+.memorySharing button {
+  padding: 9px;
+}
+dialog.memoryDialog form.memoryComposer {
+  display: flex;
+  flex-direction: row;
+  align-items: flex-end;
+  border: 1px solid #cdd3e6;
+  border-radius: 15px;
+  gap: 10px;
+  padding: 9px 10px 9px 15px;
+}
+.memoryComposer:focus-within {
+  border-color: #7670dd;
+  box-shadow: 0 0 0 3px #584bcc16;
+}
+.memory .memoryComposer textarea {
+  flex: 1;
+  min-height: 38px;
+  max-height: 110px;
+  line-height: 22px;
+  padding: 8px 0;
+  resize: none;
+  outline: none;
+  border: 0;
+  margin: 0;
+}
+.memoryComposer button {
+  height: 38px;
+  padding: 0 18px;
+}
+.memoryHint {
+  justify-content: space-between;
+  gap: 8px;
+  color: #626e89;
+  font-size: 11.5px;
+  margin-top: -6px;
+}
+.memoryHint span {
+  gap: 5px;
+}
+.memoryHint svg {
+  width: 14px;
+  height: 14px;
+}
+.memoryTurn > .chatAnswer {
+  margin: 10px 0;
+}
+.memoryTurn > .chatAnswer p + p {
+  margin-top: 8px;
+}
+@media (max-height: 680px) {
+  .memory {
+    gap: 10px;
+    padding: 14px 18px;
+  }
+  .memoryTabs {
+    padding-bottom: 9px;
+  }
+  .memoryMark {
+    display: none;
+  }
+  .memoryEmpty {
+    gap: 6px;
+  }
+  .memoryExamples {
+    margin-top: 5px;
+  }
+  .memoryHint {
+    font-size: 11px;
+    margin-top: -2px;
+  }
+}
+.memoryResult {
+  display: block;
+  text-align: left;
+  width: 100%;
+  height: auto;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  background: white;
+  line-height: 1.55;
+  margin: 6px 0;
+  padding: 12px 16px;
+  border: 1px solid #e5eaf6;
+}
+.memoryResult strong,
+.memoryTurn > strong {
+  display: block;
+  color: #344fbd;
+}
+.memoryResult svg {
+  float: right;
+}
+.memoryTurn {
+  line-height: 1.6;
+  padding: 12px;
+  border-bottom: 1px solid #dce2ee;
+}
+.memoryTurn summary {
+  cursor: pointer;
+  color: #526581;
+  font-size: 12px;
+}
+.memoryPreview {
+  max-height: 108px;
+  overflow: auto;
+}
+.memoryPreview button {
+  float: right;
+}
+.memory [role='alert'] {
+  color: #ad352c;
+}
+.researchAction {
+  margin: 6px 0;
+  flex: none;
+}
+.memoryLinks {
+  max-height: 120px;
+  overflow: auto;
+  flex: none;
+  font-size: 13px;
+}
+.memoryLinks summary {
+  cursor: pointer;
+}
+.memoryLinks button {
+  display: block;
+  width: 100%;
+  white-space: normal;
+  justify-content: flex-start;
+  text-align: left;
+}
+.memoryLinks button[aria-pressed='true'] {
+  color: #344fbd;
+  background: #eaf0ff;
+}

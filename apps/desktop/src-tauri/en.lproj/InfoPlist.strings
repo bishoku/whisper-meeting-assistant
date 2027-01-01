@@ -1,0 +1,2 @@
+"NSMicrophoneUsageDescription" = "Whisper Meeting Assistant uses the microphone to transcribe your speech and optionally save meeting audio.";
+"NSScreenCaptureUsageDescription" = "Screen and system audio recording access lets Whisper Meeting Assistant transcribe the selected app’s audio. No video is saved.";

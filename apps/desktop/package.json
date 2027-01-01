@@ -1,9 +1,10 @@
 {
   "name": "whisper-meeting-assistant",
   "private": true,
-  "version": "0.3.0",
+  "version": "0.4.0",
   "type": "module",
   "scripts": {
+    "build:icon": "node scripts/build-icon.mjs",
     "prepare:models": "node scripts/prepare-models.mjs",
     "dev": "vite",
     "dev:app": "cargo tauri dev",
@@ -16,6 +17,8 @@
     "lucide-react": "^0.475.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
+    "react-markdown": "^10.1.0",
+    "remark-gfm": "^4.0.1",
     "tauri-plugin-whisper-react": "file:../../packages/tauri-plugin-whisper-react"
   },
   "devDependencies": {

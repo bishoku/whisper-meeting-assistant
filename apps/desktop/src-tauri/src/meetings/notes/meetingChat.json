@@ -1,0 +1,147 @@
+[
+  {
+    "name": "search_transcript",
+    "description": "Find relevant lines by keywords and optional speaker or time filters.",
+    "parameters": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "query": {
+          "type": "string",
+          "description": "Search terms, space separated. Use alternatives in the transcript language."
+        },
+        "speaker_id": {
+          "type": "string"
+        },
+        "start_sec": {
+          "type": "number",
+          "minimum": 0
+        },
+        "end_sec": {
+          "type": "number",
+          "minimum": 0
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 12
+        }
+      },
+      "required": [
+        "query"
+      ]
+    }
+  },
+  {
+    "name": "get_time_range",
+    "description": "Read at most 300 seconds of conversation.",
+    "parameters": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "query": {
+          "type": "string",
+          "description": "Search terms, space separated. Use alternatives in the transcript language."
+        },
+        "speaker_id": {
+          "type": "string"
+        },
+        "start_sec": {
+          "type": "number",
+          "minimum": 0
+        },
+        "end_sec": {
+          "type": "number",
+          "minimum": 0
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 12
+        }
+      },
+      "required": [
+        "start_sec",
+        "end_sec"
+      ]
+    }
+  },
+  {
+    "name": "get_speaker_segments",
+    "description": "Find lines for one speaker, optionally narrowed by keywords or time.",
+    "parameters": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "query": {
+          "type": "string",
+          "description": "Search terms, space separated. Use alternatives in the transcript language."
+        },
+        "speaker_id": {
+          "type": "string"
+        },
+        "start_sec": {
+          "type": "number",
+          "minimum": 0
+        },
+        "end_sec": {
+          "type": "number",
+          "minimum": 0
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 12
+        }
+      },
+      "required": [
+        "speaker_id"
+      ]
+    }
+  },
+  {
+    "name": "get_context",
+    "description": "Surrounding lines for a segment id.",
+    "parameters": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "segment_id": {
+          "type": "number",
+          "minimum": 0
+        },
+        "before": {
+          "type": "number",
+          "minimum": 0
+        },
+        "after": {
+          "type": "number",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "segment_id"
+      ]
+    }
+  },
+  {
+    "name": "get_meeting_stats",
+    "description": "Compute approximate speaking times and share of attributed speech.",
+    "parameters": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {},
+      "required": []
+    }
+  },
+  {
+    "name": "get_topic_timeline",
+    "description": "For purpose, overview or main topics, use this first. Returns saved topics or representative transcript excerpts across the meeting.",
+    "parameters": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {},
+      "required": []
+    }
+  }
+]

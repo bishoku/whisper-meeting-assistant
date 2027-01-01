@@ -1,11 +1,13 @@
+import { tr } from '../services/memory';
+import { msg, locale } from '../i18n';
 import { useMemo, useState } from 'react';
 import {
   Star,
-  AudioLines,
   Plus,
   Search,
   Settings2,
-  Trash2,
+  ListFilter,
+  MessagesSquare,
   FileAudio,
   CalendarDays,
 } from 'lucide-react';
@@ -17,10 +19,11 @@ import {
   pending,
   speaker,
   speakers,
+  sourceLabel,
 } from '../services/meetingStorage';
 import { formatMsToShortTime as time } from '../utils/exportTranscript';
 export const date = (m: Meeting) =>
-  new Date(m.data.createdAt).toLocaleString('tr-TR', {
+  new Date(m.data.createdAt).toLocaleString(locale(), {
     day: 'numeric',
     month: 'short',
     hour: '2-digit',
@@ -29,9 +32,9 @@ export const date = (m: Meeting) =>
 function group(m: Meeting) {
   const d = new Date(m.data.createdAt).toDateString(),
     now = new Date();
-  if (d === now.toDateString()) return 'Bugün';
+  if (d === now.toDateString()) return msg('Bugün');
   now.setDate(now.getDate() - 1);
-  return d === now.toDateString() ? 'Dün' : 'Daha önce';
+  return d === now.toDateString() ? msg('Dün') : msg('Daha önce');
 }
 export function Catalog({
   h,
@@ -39,18 +42,19 @@ export function Catalog({
   choose,
 }: {
   h: ReturnType<typeof useMeetings>;
-  open: (mode: 'settings' | 'all') => void;
+  open: (mode: 'settings' | 'all' | 'memory') => void;
   choose: (id: string, i?: number) => void;
 }) {
   const [query, search] = useState('');
+  const [expanded, expand] = useState(false);
   const [filter, set] = useState('Tümü');
   const [favorites, star] = useState(false);
   const [tag, pick] = useState('');
   const tags = tagsOf(h.items);
   const selectedTag = tags.some((t) => keyOf(t) === tag) ? tag : '';
   const results = useMemo(() => {
-    const q = query.trim().toLocaleLowerCase('tr-TR');
-    const matches = (s: string) => s.toLocaleLowerCase('tr-TR').includes(q);
+    const q = query.trim().toLocaleLowerCase(locale());
+    const matches = (s: string) => s.toLocaleLowerCase(locale()).includes(q);
     return h.items.flatMap((m) => {
       if (
         (favorites && !m.data.favorite) ||
@@ -69,13 +73,17 @@ export function Catalog({
         return [];
       return [{ m, i, label: group(m) }];
     });
-  }, [query, filter, h.items, favorites, selectedTag]);
+  }, [query, filter, h.items, favorites, selectedTag, locale()]);
   return (
     <aside>
       <div className="brand">
-        <i>
-          <AudioLines size={23} />
-        </i>
+        <img
+          src="./whisper.svg"
+          alt=""
+          width="39"
+          height="39"
+          draggable={false}
+        />
         Whisper
       </div>
       <button
@@ -84,43 +92,88 @@ export function Catalog({
         onClick={() => choose('')}
       >
         <Plus />
-        Yeni toplantı
+        {msg('Yeni toplantı')}
       </button>
-      <label className="search">
-        <Search />
-        <input
-          type="search"
-          aria-label="Toplantılarda ara"
-          placeholder="Toplantılarda ara"
-          value={query}
-          onChange={(e) => search(e.target.value)}
-        />
-      </label>
-      <div className="filters">
-        {['Tümü', 'Sesli', 'Bekleyen'].map((f) => (
-          <button key={f} aria-pressed={f === filter} onClick={() => set(f)}>
-            {f}
-          </button>
-        ))}
-      </div>
-      <div className="catalogTools">
-        <button aria-pressed={favorites} onClick={() => star(!favorites)}>
-          <Star size={14} fill={favorites ? 'currentColor' : 'none'} />
-          Favoriler
-        </button>
-        <select
-          aria-label="Etikete göre filtrele"
-          value={selectedTag}
-          onChange={(e) => pick(e.target.value)}
+      <button
+        className="researchAction"
+        disabled={h.locked}
+        onClick={() => open('memory')}
+      >
+        <MessagesSquare />
+        {tr('Arşivde ara ve sor', 'Search & ask archive')}
+      </button>
+      <div className="catalogSearch">
+        <label className="search">
+          <Search />
+          <input
+            type="search"
+            aria-label={msg('Toplantılarda ara')}
+            placeholder={msg('Toplantılarda ara')}
+            value={query}
+            onChange={(e) => search(e.target.value)}
+          />
+        </label>
+        <button
+          title={tr('Filtreler', 'Filters')}
+          aria-label={tr('Filtreler', 'Filters')}
+          aria-expanded={expanded}
+          onClick={() => expand(!expanded)}
         >
-          <option value="">Etiketler</option>
-          {tags.map((t) => (
-            <option value={keyOf(t)} key={t}>
-              {t}
-            </option>
-          ))}
-        </select>
+          <ListFilter />
+        </button>
       </div>
+      {expanded && (
+        <>
+          <div className="filters">
+            {(['Tümü', 'Sesli', 'Bekleyen'] as const).map((f) => (
+              <button
+                key={f}
+                aria-pressed={f === filter}
+                onClick={() => set(f)}
+              >
+                {msg(f)}
+              </button>
+            ))}
+          </div>
+          <div className="catalogTools">
+            <button aria-pressed={favorites} onClick={() => star(!favorites)}>
+              <Star size={14} fill={favorites ? 'currentColor' : 'none'} />
+              {msg('Favoriler')}
+            </button>
+            <select
+              aria-label={msg('Etikete göre filtrele')}
+              value={selectedTag}
+              onChange={(e) => pick(e.target.value)}
+            >
+              <option value="">{msg('Etiketler')}</option>
+              {tags.map((t) => (
+                <option value={keyOf(t)} key={t}>
+                  {t}
+                </option>
+              ))}
+            </select>
+          </div>
+        </>
+      )}
+      {(favorites || selectedTag || filter !== 'Tümü') && (
+        <button
+          className="resetFilters"
+          onClick={() => {
+            set('Tümü');
+            star(false);
+            pick('');
+          }}
+        >
+          {[
+            filter !== 'Tümü' ? msg(filter as 'Sesli' | 'Bekleyen') : '',
+            favorites ? msg('Favoriler') : '',
+            selectedTag,
+          ]
+            .filter(Boolean)
+            .join(' · ')}{' '}
+          ×
+        </button>
+      )}
       <div className="list">
         {results.map(({ m, i, label }, j) => {
           const seg = m.data.segments[i];
@@ -140,7 +193,8 @@ export function Catalog({
                   </small>
                   <small>
                     {hasAudio(m) && <FileAudio />}
-                    {m.data.sourceName}
+                    {sourceLabel(m.data)} ·{' '}
+                    {m.data.language === 'en' ? 'EN' : 'TR'}
                   </small>
                   {!!m.data.tags?.length && (
                     <small className="tagline">{m.data.tags.join(' · ')}</small>
@@ -156,12 +210,12 @@ export function Catalog({
                     m.deletionPending) && (
                     <em>
                       {m.deletionPending
-                        ? 'Silme yarım kaldı'
+                        ? msg('Silme yarım kaldı')
                         : m.missing
-                          ? 'Ses bulunamadı'
+                          ? msg('Ses bulunamadı')
                           : m.interrupted
-                            ? 'Kesintiye uğradı'
-                            : 'Yazıya dökülecek'}
+                            ? msg('Kesintiye uğradı')
+                            : msg('Yazıya dökülecek')}
                     </em>
                   )}
                 </button>
@@ -172,9 +226,13 @@ export function Catalog({
         {!results.length && (
           <div className="empty">
             <CalendarDays size={26} />
-            <b>{h.items.length ? 'Sonuç bulunamadı' : 'Henüz toplantı yok'}</b>
+            <b>
+              {h.items.length
+                ? msg('Sonuç bulunamadı')
+                : msg('Henüz toplantı yok')}
+            </b>
             {!h.items.length && (
-              <small>Yeni toplantıların burada görünecek.</small>
+              <small>{msg('Yeni toplantıların burada görünecek.')}</small>
             )}
           </div>
         )}
@@ -182,15 +240,7 @@ export function Catalog({
       <footer>
         <button disabled={h.locked} onClick={() => open('settings')}>
           <Settings2 />
-          Ayarlar
-        </button>
-        <button
-          title="Tüm arşivi temizle"
-          aria-label="Tüm arşivi temizle"
-          disabled={!h.items.length || h.locked}
-          onClick={() => open('all')}
-        >
-          <Trash2 />
+          {msg('Ayarlar')}
         </button>
       </footer>
     </aside>

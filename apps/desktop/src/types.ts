@@ -48,6 +48,9 @@ export interface RecordingTranscript {
 }
 
 export interface MeetingData {
+  memoryOff?: boolean;
+  links?: string[];
+  language?: 'tr'|'en';
   title: string;
   createdAt: string;
   durationMs: number;
@@ -55,6 +58,7 @@ export interface MeetingData {
   sourceName: string;
   segments: RecordingTranscriptSegment[];
   names: Record<string, string>;
+  speakerProfiles?: Record<string, string>;
   issue?: string;
   notes?: {
     text: string;
@@ -67,6 +71,7 @@ export interface MeetingData {
   tags?: string[];
 }
 export interface Meeting {
+  snapshot?: import('./services/assistant').Snapshot | null;
   id: string;
   data: MeetingData;
   wavPath: string | null;

@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use log::{error, info};
-use tauri::{AppHandle, Emitter, Runtime};
+use tauri::{AppHandle, Emitter, Manager, Runtime};
 
 use crate::asr_backend::{AsrBackend, LiveDecoder, StreamEvent, TranscriptSegment};
 use crate::state::{
@@ -301,7 +301,15 @@ fn emit_segments<R: Runtime>(
                 if let Some(pipeline) = diar_guard.as_mut() {
                     if let Ok(spk_segs) = pipeline.diarize(samples).map_err(|e| log::warn!("Sortformer: {e}")) {
                         let merged = crate::diarization::merger::merge(&segments, &spk_segs);
+                        let tap = app_handle.try_state::<crate::state::SpeakerTap>();
                         for m in merged {
+                            if let Some(ref consumer) = tap {
+                                let from = (m.start_ms.max(0) as usize).saturating_mul(16);
+                                let to = (m.end_ms.max(0) as usize).saturating_mul(16).min(samples.len());
+                                if let Some(pcm) = samples.get(from..to) {
+                                    (consumer.0)(&m.speaker_id, pcm);
+                                }
+                            }
                             diarized_segments.push(DiarizedSegmentPayload {
                                 speaker_id: m.speaker_id,
                                 text: m.text.trim().to_string(),
@@ -369,7 +377,50 @@ fn clock_handles_late_start_jitter_and_source_gap() {
     assert_eq!(clock.offset(2100),4400);
 }
 
+// Visual feedback only. This never gates audio or changes decoder input.
+struct LevelMeter {
+    since: Instant,
+    energy: f64,
+    count: usize,
+    last: u8,
+}
+
+impl LevelMeter {
+    fn new() -> Self {
+        Self { since: Instant::now(), energy: 0.0, count: 0, last: 0 }
+    }
+
+    fn push(&mut self, samples: &[f32], now: Instant) -> Option<u8> {
+        self.energy += samples.iter().map(|&v| f64::from(v).powi(2)).sum::<f64>();
+        self.count += samples.len();
+        if self.count == 0 || now.duration_since(self.since) < Duration::from_millis(100) {
+            return None;
+        }
+        let rms = (self.energy / self.count as f64).sqrt();
+        self.energy = 0.0;
+        self.count = 0;
+        self.since = now;
+        let level = ((rms * 100.0).ln_1p() * 32.0).round().clamp(0.0, 100.0) as u8;
+        let changed = level != 0 || self.last != 0;
+        self.last = level;
+        changed.then_some(level)
+    }
+}
+
+#[test]
+fn meter_is_rate_limited_and_returns_to_idle() {
+    let mut meter = LevelMeter::new();
+    let start = meter.since;
+    let at = |ms| start + Duration::from_millis(ms);
+    assert_eq!(meter.push(&[0.1; 80], at(50)), None);
+    assert!(meter.push(&[-0.1; 80], at(100)).unwrap() > 0);
+    assert_eq!(meter.push(&[0.0; 160], at(200)), Some(0));
+    assert_eq!(meter.push(&[0.0; 160], at(300)), None);
+    assert_eq!(meter.push(&[1.0; 160], at(400)), Some(100));
+}
+
 struct ChannelStream<'m> {
+    meter: LevelMeter,
     decoder: Box<dyn LiveDecoder + 'm>,
     history: VecDeque<f32>,
     frames: usize,
@@ -380,6 +431,7 @@ impl<'m> ChannelStream<'m> {
     fn new(decoder: Box<dyn LiveDecoder + 'm>) -> Self {
         Self {
             decoder,
+            meter: LevelMeter::new(),
             history: VecDeque::new(),
             frames: 0,
             clock: SegmentClock::default(),
@@ -397,6 +449,9 @@ impl<'m> ChannelStream<'m> {
     ) {
         let start = Instant::now();
         let events = if let Some(data) = pcm {
+            if let Some(level) = self.meter.push(data, start) {
+                let _ = app.emit("whisper-core-level", (channel, level));
+            }
             self.clock.observe(self.frames, data.len(), end_ms);
             self.history.extend(data);
             self.frames += data.len();

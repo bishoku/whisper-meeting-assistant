@@ -1,5 +1,6 @@
 mod meetings;
-use meetings::notes;
+use meetings::notes::engine;
+use meetings::{notes,voice,memory};
 mod tiny;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -155,11 +156,12 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_whisper_core::init())
         .setup(|app| {
+            voice::install(app);
             app.manage(meetings::Archive::open(&app.path().app_data_dir()?).map_err(std::io::Error::other)?);
             Ok(())
         })
         .manage(AudioCaptureState::default())
-        .invoke_handler(tauri::generate_handler![notes::note_settings, notes::list_note_models, notes::test_note_provider, notes::save_note_prompt, notes::save_note_provider, notes::delete_note_provider, notes::generate_notes, meetings::audio_chunk, meetings::create_meeting, meetings::save_meeting, meetings::list_meetings, meetings::delete_meeting, start_capture, stop_capture, running_audio_apps, open_capture_settings, tiny::load_meeting_models])
+        .invoke_handler(tauri::generate_handler![memory::memory_sync,memory::memory_query,memory::memory_history,voice::voice_session,voice::voice_request,engine::llm_run,engine::llm_cancel,engine::llm_probe, meetings::meeting_chat, meetings::save_chat_turn, meetings::delete_chat,  meetings::save_snapshot, notes::note_settings, notes::list_note_models, notes::test_note_provider, notes::save_note_prompt, notes::save_note_provider, notes::delete_note_provider,  meetings::audio_chunk, meetings::create_meeting, meetings::save_meeting, meetings::list_meetings, meetings::delete_meeting, start_capture, stop_capture, running_audio_apps, open_capture_settings, tiny::load_meeting_models])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }

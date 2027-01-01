@@ -1,4 +1,6 @@
+pub mod memory;
 pub mod notes;
+pub mod voice;
 use rusqlite::{params, Connection};
 use serde::Serialize;
 use serde_json::Value;
@@ -9,8 +11,9 @@ use std::{
 };
 use uuid::Uuid;
 
+#[derive(Clone)]
 pub struct Archive {
-    db: Mutex<Connection>,
+    db: std::sync::Arc<Mutex<Connection>>,
     recordings: PathBuf,
 }
 type Result<T> = std::result::Result<T, String>;
@@ -23,6 +26,7 @@ fn error(e: impl std::fmt::Display) -> String {
 pub struct Entry {
     id: String,
     data: Value,
+    snapshot: Option<Value>,
     wav_path: Option<PathBuf>,
     bytes: u64,
     missing: bool,
@@ -36,16 +40,29 @@ impl Archive {
         fs::create_dir_all(&recordings).map_err(error)?;
         let db = Connection::open(root.join("meetings.sqlite3")).map_err(error)?;
         db.execute_batch(
-            "CREATE TABLE IF NOT EXISTS meetings (
+            "CREATE TABLE IF NOT EXISTS voice_vault (id INTEGER PRIMARY KEY CHECK(id=1), payload BLOB NOT NULL);
+        CREATE TABLE IF NOT EXISTS meetings (
             id TEXT PRIMARY KEY, data TEXT NOT NULL, audio INTEGER NOT NULL,
             dual INTEGER NOT NULL, state TEXT NOT NULL, deleting INTEGER NOT NULL DEFAULT 0
         );
+        CREATE TABLE IF NOT EXISTS assistant_snapshots (
+            meeting_id TEXT PRIMARY KEY, content TEXT NOT NULL
+        );
+        CREATE TRIGGER IF NOT EXISTS clear_assistant AFTER DELETE ON meetings
+        BEGIN DELETE FROM assistant_snapshots WHERE meeting_id=OLD.id; END;
+        CREATE TABLE IF NOT EXISTS meeting_chats (
+            meeting_id TEXT NOT NULL, turn_id TEXT NOT NULL, content TEXT NOT NULL,
+            PRIMARY KEY(meeting_id,turn_id)
+        );
+        CREATE TRIGGER IF NOT EXISTS clear_meeting_chat AFTER DELETE ON meetings
+        BEGIN DELETE FROM meeting_chats WHERE meeting_id=OLD.id; END;
         UPDATE meetings SET state='interrupted' WHERE state='live';",
         )
         .map_err(error)?;
         notes::init(&db)?;
+        memory::init(&db)?;
         Ok(Self {
-            db: Mutex::new(db),
+            db: std::sync::Arc::new(Mutex::new(db)),
             recordings,
         })
     }
@@ -79,11 +96,11 @@ impl Archive {
         }
     }
     fn entry(&self, db: &Connection, id: String) -> Result<Entry> {
-        let (json, audio, dual, state, deleting): (String, bool, bool, String, bool) = db
+        let (json, audio, dual, state, deleting, snapshot): (String, bool, bool, String, bool, Option<String>) = db
             .query_row(
-                "SELECT data,audio,dual,state,deleting FROM meetings WHERE id=?1",
+                "SELECT data,audio,dual,state,deleting,s.content FROM meetings LEFT JOIN assistant_snapshots s ON s.meeting_id=id WHERE id=?1",
                 [&id],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)),
             )
             .map_err(error)?;
         let path = audio.then(|| self.path(&id, dual)).transpose()?;
@@ -94,6 +111,7 @@ impl Archive {
         Ok(Entry {
             id,
             data: serde_json::from_str(&json).map_err(error)?,
+            snapshot: snapshot.and_then(|s| serde_json::from_str(&s).ok()),
             wav_path: path,
             bytes: size.unwrap_or(0),
             missing: audio && size.is_none() && state != "live",
@@ -158,6 +176,30 @@ impl Archive {
             params![data.to_string(),finish,id]).map_err(error)?!=1{return Err("Toplantı bulunamadı".into())}
         self.entry(&db, id)
     }
+    // A late LLM reply must not overwrite edits to the meeting or recreate a deleted record.
+    fn snapshot(&self, id: &str, value: Option<Value>) -> Result<()> {
+        let db = self.db.lock().map_err(error)?;
+        if let Some(value) = value {
+            if value["version"] != 1 || !value["summary"].is_string() {
+                return Err("Geçersiz analiz.".into());
+            }
+            if db
+                .execute(
+                    "INSERT OR REPLACE INTO assistant_snapshots(meeting_id,content)
+                SELECT id,? FROM meetings WHERE id=? AND deleting=0",
+                    params![value.to_string(), id],
+                )
+                .map_err(error)?
+                == 0
+            {
+                return Err("Toplantı bulunamadı.".into());
+            }
+        } else {
+            db.execute("DELETE FROM assistant_snapshots WHERE meeting_id=?", [id])
+                .map_err(error)?;
+        }
+        Ok(())
+    }
     fn remove(&self, id: String, audio_only: bool) -> Result<bool> {
         let db = self.db.lock().map_err(error)?;
         let entry = self.entry(&db, id.clone())?;
@@ -190,6 +232,67 @@ impl Archive {
         .map_err(error)?;
         Ok(entry.missing)
     }
+}
+
+fn read_chat(db: &Connection, id: &str) -> Result<Vec<Value>> {
+    let mut stmt = db
+        .prepare("SELECT content FROM meeting_chats WHERE meeting_id=? ORDER BY rowid")
+        .map_err(error)?;
+    let rows = stmt
+        .query_map([id], |r| r.get::<_, String>(0))
+        .map_err(error)?;
+    rows.map(|r| serde_json::from_str(&r.map_err(error)?).map_err(error))
+        .collect()
+}
+
+fn append_chat(db: &Connection, id: &str, turn: Value) -> Result<()> {
+    let turn_id = turn["id"].as_str().ok_or("Yanıt kimliği eksik.")?;
+    if db
+        .execute(
+            "INSERT INTO meeting_chats(meeting_id,turn_id,content)
+        SELECT id,?,? FROM meetings WHERE id=? AND state='done' AND deleting=0",
+            params![turn_id, turn.to_string(), id],
+        )
+        .map_err(error)?
+        == 0
+    {
+        return Err("Sohbet için tamamlanmış toplantı gerekli.".into());
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn meeting_chat(archive: tauri::State<Archive>, id: String) -> Result<Vec<Value>> {
+    let db = archive.db.lock().map_err(error)?;
+    read_chat(&db, &id)
+}
+#[tauri::command]
+pub fn save_chat_turn(archive: tauri::State<Archive>, id: String, turn: Value) -> Result<()> {
+    let db = archive.db.lock().map_err(error)?;
+    append_chat(&db, &id, turn)
+}
+#[tauri::command]
+pub fn delete_chat(
+    archive: tauri::State<Archive>,
+    id: String,
+    turn_id: Option<String>,
+) -> Result<()> {
+    let db = archive.db.lock().map_err(error)?;
+    db.execute(
+        "DELETE FROM meeting_chats WHERE meeting_id=?1 AND (?2 IS NULL OR turn_id=?2)",
+        params![id, turn_id],
+    )
+    .map_err(error)?;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn save_snapshot(
+    archive: tauri::State<Archive>,
+    id: String,
+    snapshot: Option<Value>,
+) -> Result<()> {
+    archive.snapshot(&id, snapshot)
 }
 
 #[tauri::command]
@@ -239,6 +342,63 @@ pub fn audio_chunk(
 mod tests {
     use super::*;
     #[test]
+    fn chat_is_scoped_and_removed_with_meeting() {
+        let root = std::env::temp_dir().join(Uuid::new_v4().to_string());
+        let a = Archive::open(&root).unwrap();
+        let data = serde_json::json!({});
+        let m = a.create(data.clone(), false).unwrap();
+        let turn = serde_json::json!({"id":"test","answer":"hello"});
+        assert!(append_chat(&a.db.lock().unwrap(), &m.id, turn.clone()).is_err());
+        a.save(m.id.clone(), data, true).unwrap();
+        append_chat(&a.db.lock().unwrap(), &m.id, turn.clone()).unwrap();
+        drop(a);
+        let a = Archive::open(&root).unwrap();
+        assert_eq!(
+            read_chat(&a.db.lock().unwrap(), &m.id).unwrap(),
+            vec![turn.clone()]
+        );
+        assert!(read_chat(&a.db.lock().unwrap(), "other")
+            .unwrap()
+            .is_empty());
+        a.remove(m.id.clone(), false).unwrap();
+        assert!(read_chat(&a.db.lock().unwrap(), &m.id).unwrap().is_empty());
+        assert!(append_chat(&a.db.lock().unwrap(), &m.id, turn).is_err());
+        drop(a);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn snapshot_is_independent() {
+        let root = std::env::temp_dir().join(Uuid::new_v4().to_string());
+        let a = Archive::open(&root).unwrap();
+        let m = a.create(serde_json::json!({}), false).unwrap();
+        let snap = serde_json::json!({"version":1,"summary":"test"});
+        a.snapshot(&m.id, Some(snap.clone())).unwrap();
+        let saved = a
+            .save(m.id.clone(), serde_json::json!({"title":"new"}), true)
+            .unwrap();
+        assert_eq!(saved.snapshot, Some(snap.clone()));
+        a.snapshot(&m.id, None).unwrap();
+        assert!(a
+            .entry(&a.db.lock().unwrap(), m.id.clone())
+            .unwrap()
+            .snapshot
+            .is_none());
+        a.snapshot(&m.id, Some(snap.clone())).unwrap();
+        a.remove(m.id.clone(), false).unwrap();
+        assert!(a.snapshot(&m.id, Some(snap)).is_err());
+        assert_eq!(
+            a.db.lock()
+                .unwrap()
+                .query_row("SELECT count(*) FROM assistant_snapshots", [], |r| r
+                    .get::<_, i64>(0))
+                .unwrap(),
+            0
+        );
+        drop(a);
+        std::fs::remove_dir_all(root).unwrap()
+    }
+    #[test]
     fn seek_and_metadata() {
         let root = std::env::temp_dir().join(Uuid::new_v4().to_string());
         let a = Archive::open(&root).unwrap();
@@ -278,6 +438,37 @@ mod tests {
         drop(a);
         fs::remove_dir_all(root).unwrap();
     }
+    #[test]
+    fn audio_only_preserves_meeting_analysis_and_chat_after_restart() {
+        let root = std::env::temp_dir().join(Uuid::new_v4().to_string());
+        let a = Archive::open(&root).unwrap();
+        let data = serde_json::json!({
+            "source":"sck","title":"Example","language":"en","favorite":true,"tags":["work"],
+            "segments":[{"speaker_id":"speaker_0","text":"Hello"}],
+            "names":{"speaker_0":"Alex"},"notes":{"text":"Plan"}
+        });
+        let m = a.create(data.clone(), true).unwrap();
+        let path = m.wav_path.unwrap();
+        fs::write(&path, [1u8; 1024]).unwrap();
+        a.save(m.id.clone(), data.clone(), true).unwrap();
+        let snapshot = serde_json::json!({"version":1,"summary":"Overview"});
+        a.snapshot(&m.id, Some(snapshot.clone())).unwrap();
+        let turn = serde_json::json!({"id":"1","question":"When?","answer":"Today"});
+        append_chat(&a.db.lock().unwrap(), &m.id, turn.clone()).unwrap();
+        a.remove(m.id.clone(), true).unwrap();
+        assert!(!path.exists());
+        drop(a);
+        let a = Archive::open(&root).unwrap();
+        let row = a.entry(&a.db.lock().unwrap(), m.id.clone()).unwrap();
+        assert_eq!(row.data, data);
+        assert_eq!(row.snapshot, Some(snapshot));
+        assert_eq!(read_chat(&a.db.lock().unwrap(), &m.id).unwrap(), vec![turn]);
+        assert!(row.wav_path.is_none() && !row.missing && !row.deletion_pending);
+        assert_eq!(row.bytes, 0);
+        drop(a);
+        fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn archive_lifecycle() {
         let root = std::env::temp_dir().join(Uuid::new_v4().to_string());

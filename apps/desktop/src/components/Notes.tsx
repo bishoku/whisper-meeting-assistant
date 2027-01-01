@@ -1,9 +1,133 @@
-import { useState, useEffect } from 'react';
+import { errorMessage, msg, locale } from '../i18n';
+import { OutputLanguage } from './OutputLanguage';
+import { outputLanguage } from '../services/outputLanguage';
+import { llm, llmError } from '../services/llm';
+import { tr } from '../services/memory';
+import { useState, useEffect, useRef } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { Pencil, Plus, Trash2, NotebookText } from 'lucide-react';
 import type { Meeting } from '../types';
 
-type Provider = {
+type GenerationOptions = { effort: string; timeout: number; maxTokens: number };
+const defaultGeneration = {
+  context: 0,
+  autoLive: true,
+  live: { effort: 'profile', timeout: 120, maxTokens: 2048 },
+  summary: { effort: 'auto', timeout: 300, maxTokens: 4096 },
+};
+type Generation = typeof defaultGeneration;
+function GenerationFields({
+  value,
+  change,
+}: {
+  value: Generation;
+  change: (g: Generation) => void;
+}) {
+  return (
+    <details className="generation">
+      <summary>{msg('Düşünme modu ve yanıt sınırları')}</summary>
+      {(['live', 'summary'] as const).map((k) => {
+        const current = value[k];
+        const automatic = k === 'live' && (value.autoLive ?? current.maxTokens === 2048);
+        function update(fields: Partial<GenerationOptions>) {
+          change({ ...value, [k]: { ...current, ...fields } });
+        }
+        return (
+          <div key={k}>
+            <strong>
+              {k === 'live'
+                ? msg('Canlı Asistan ve bağlantı testi')
+                : msg('Toplantı özeti')}
+            </strong>
+            <div className="generationRow">
+              <label>
+                {msg('Düşünme')}
+                <select
+                  value={current.effort}
+                  onChange={(e) => update({ effort: e.target.value })}
+                >
+                  <option value="profile">
+                    {tr('Model varsayılanı', 'Model preset')}
+                  </option>
+                  <option value="auto">{msg('Otomatik')}</option>
+                  <option value="none">{msg('Kapalı')}</option>
+                  <option value="low">{msg('Düşük')}</option>
+                  <option value="medium">{msg('Orta')}</option>
+                  <option value="high">{msg('Yüksek')}</option>
+                </select>
+              </label>
+              <label>
+                {msg('Zaman aşımı (sn)')}
+                <input
+                  type="number"
+                  min={5}
+                  max={1800}
+                  required
+                  value={current.timeout || ''}
+                  onChange={(e) => update({ timeout: Number(e.target.value) })}
+                />
+              </label>
+              <label>
+                {k === 'live'
+                  ? tr('Canlı çıktı üst sınırı', 'Live output ceiling')
+                  : msg('En fazla token')}
+                <input
+                  type="number"
+                  min={64}
+                  max={131072}
+                  required={k !== 'live'}
+                  placeholder={msg('Otomatik')}
+                  value={automatic ? '' : current.maxTokens || ''}
+                  onChange={(e) => {
+                    const maxTokens = Number(e.target.value);
+                    if (k === 'summary') return update({ maxTokens });
+                    change({
+                      ...value,
+                      autoLive: !maxTokens,
+                      live: { ...current, maxTokens: maxTokens || defaultGeneration.live.maxTokens },
+                    });
+                  }}
+                />
+              </label>
+            </div>
+          </div>
+        );
+      })}
+      <p>
+        {tr(
+          'Canlı yanıt bütçesi bağlam kapasitesine ve istek boyutuna göre hesaplanır. İsteğe bağlı üst sınır için bir değer gir.',
+          'Live replies use the available context after accounting for the request. Enter an optional output ceiling.',
+        )}
+      </p>
+      <p>
+        {msg(
+          'Otomatik seçeneği düşünme düzeyini modele bırakır. Model bu ayarı desteklemiyorsa Otomatik seç. Çıktı sınırına düşünme tokenları da dahil olabilir.',
+        )}
+      </p>
+      <label>
+        {tr(
+          'Model bağlam sınırı (token, boş ise otomatik)',
+          'Model context limit (tokens, blank for automatic)',
+        )}
+        <input
+          type="number"
+          min={2048}
+          max={262144}
+          value={value.context || ''}
+          placeholder={tr('Otomatik', 'Automatic')}
+          onChange={(e) =>
+            change({ ...value, context: Number(e.target.value) })
+          }
+        />
+      </label>
+      <button type="button" onClick={() => change(defaultGeneration)}>
+        {msg('Varsayılanlara dön')}
+      </button>
+    </details>
+  );
+}
+export type Provider = {
+  generation: Generation;
   id: string;
   name: string;
   base: string;
@@ -19,6 +143,7 @@ type Settings = {
 type Note = NonNullable<Meeting['data']['notes']>;
 const openAI = 'https://api.openai.com/v1';
 const preset = {
+  generation: defaultGeneration,
   name: 'OpenAI',
   model: 'gpt-4.1-mini',
   base: openAI,
@@ -37,7 +162,7 @@ function useSettings() {
     try {
       await action();
     } catch (e) {
-      fail(String(e));
+      fail(errorMessage(e));
     } finally {
       wait(false);
     }
@@ -87,7 +212,7 @@ export function NoteSettings({ back }: { back?: () => void }) {
     remove('');
     notify('');
   }
-  if (!data) return error || <p>Yükleniyor…</p>;
+  if (!data) return error || <p>{msg('Yükleniyor…')}</p>;
   const system = prompt ?? data.systemPrompt;
   if (editing) {
     const cloud = editing.base === openAI;
@@ -99,21 +224,45 @@ export function NoteSettings({ back }: { back?: () => void }) {
       base,
       apiKey: clear ? null : key || null,
       removeKey: clear,
+      generation: editing.generation,
     };
     const ready = !!base.trim() && (!cloud || editing.hasKey || !!key.trim());
     const selected = manual || models.includes(model) ? model : '';
-    const check = (list: boolean) =>
+    const check = (list: boolean, probe = false) =>
       run(async () => {
         notify('');
-        setPending(list ? 'Modeller alınıyor…' : 'Model yanıtı bekleniyor…');
+        setPending(
+          list ? msg('Modeller alınıyor…') : msg('Model yanıtı bekleniyor…'),
+        );
         try {
           if (list) {
             const ids = await invoke<string[]>('list_note_models', { input });
             setModels(ids);
             setManual(false);
+          } else if (probe) {
+            const r = await invoke<{
+              tools: boolean;
+              schema: boolean;
+              stream: boolean;
+              context: number;
+            }>('llm_probe', { input }).catch((e) => {
+              throw Error(llmError(e));
+            });
+            const mark = (supported: boolean) =>
+              supported ? '✓' : tr('doğrulanamadı', 'unverified');
+            notify(
+              [
+                tr('Araç çağrısı', 'Tool calls') + ' ' + mark(r.tools),
+                'JSON ' + mark(r.schema),
+                tr('Akış', 'Streaming') + ' ' + mark(r.stream),
+                tr('Bağlam bütçesi', 'Context budget') + ' ' + r.context,
+              ].join(' · '),
+            );
           } else {
-            await invoke('test_note_provider', { input });
-            notify('Bağlantı başarılı. ' + model + ' yanıt verdi.');
+            await invoke('test_note_provider', { input }).catch((e) => {
+              throw Error(llmError(e));
+            });
+            notify(msg('Bağlantı başarılı. ') + model + msg(' yanıt verdi.'));
           }
         } finally {
           setPending('');
@@ -133,13 +282,13 @@ export function NoteSettings({ back }: { back?: () => void }) {
             await invoke('save_note_provider', { input });
             select();
             await refresh();
-            notify('Sağlayıcı kaydedildi.');
+            notify(msg('Sağlayıcı kaydedildi.'));
           });
         }}
       >
         <fieldset disabled={busy} className="providerForm">
           <strong>
-            {editing.id ? 'Sağlayıcıyı düzenle' : 'Sağlayıcı ekle'}
+            {editing.id ? msg('Sağlayıcıyı düzenle') : msg('Sağlayıcı ekle')}
           </strong>
           {!editing.id && (
             <div className="row noteTabs">
@@ -155,13 +304,13 @@ export function NoteSettings({ back }: { back?: () => void }) {
                 aria-pressed={!cloud}
                 onClick={() => select(custom)}
               >
-                OpenAI uyumlu
+                {msg('OpenAI uyumlu')}
               </button>
             </div>
           )}
           <div className="row">
             <label>
-              Sağlayıcı adı
+              {msg('Sağlayıcı adı')}
               <input
                 required
                 value={name}
@@ -169,7 +318,7 @@ export function NoteSettings({ back }: { back?: () => void }) {
               />
             </label>
             <label>
-              API adresi
+              {msg('API adresi')}
               <input
                 required
                 type="url"
@@ -185,20 +334,25 @@ export function NoteSettings({ back }: { back?: () => void }) {
           </div>
           <p>
             {editing.id
-              ? 'Adres değişikliği için yeni sağlayıcı ekle.'
+              ? msg('Adres değişikliği için yeni sağlayıcı ekle.')
               : cloud
-                ? 'OpenAI API erişimi ve kullanım kredisi gerekir.'
-                : 'Chat Completions uyumlu bir HTTPS adresi gir. HTTP yalnızca bu Mac’teki sunucular için kullanılabilir.'}
+                ? msg('OpenAI API erişimi ve kullanım kredisi gerekir.')
+                : msg(
+                    'Chat Completions uyumlu bir HTTPS adresi gir. HTTP yalnızca bu Mac’teki sunucular için kullanılabilir.',
+                  )}
           </p>
           <label>
-            API anahtarı{!cloud && ' (isteğe bağlı)'}
+            {msg('API anahtarı')}
+            {!cloud && msg(' (isteğe bağlı)')}
             <input
               type="password"
               autoComplete="new-password"
               required={cloud && !editing.hasKey}
               disabled={clear}
               placeholder={
-                editing.hasKey ? 'Boş bırakırsan mevcut anahtar korunur' : ''
+                editing.hasKey
+                  ? msg('Boş bırakırsan mevcut anahtar korunur')
+                  : ''
               }
               value={key}
               onChange={(e) => {
@@ -207,7 +361,7 @@ export function NoteSettings({ back }: { back?: () => void }) {
               }}
             />
           </label>
-          <p>Anahtar yalnızca macOS Anahtar Zinciri’nde saklanır.</p>
+          <p>{msg('Anahtar yalnızca macOS Anahtar Zinciri’nde saklanır.')}</p>
           {!cloud && editing.hasKey && (
             <button
               type="button"
@@ -218,8 +372,8 @@ export function NoteSettings({ back }: { back?: () => void }) {
               }}
             >
               {clear
-                ? 'Anahtarı kaldırmaktan vazgeç'
-                : 'Kaydederken anahtarı kaldır'}
+                ? msg('Anahtarı kaldırmaktan vazgeç')
+                : msg('Kaydederken anahtarı kaldır')}
             </button>
           )}
           <div className="providerRow">
@@ -233,7 +387,7 @@ export function NoteSettings({ back }: { back?: () => void }) {
                   resetError();
                 }}
               >
-                {manual ? 'Listeden seç' : 'Elle gir'}
+                {manual ? msg('Listeden seç') : msg('Elle gir')}
               </button>
             )}
             <button
@@ -241,26 +395,26 @@ export function NoteSettings({ back }: { back?: () => void }) {
               disabled={!ready || busy}
               onClick={() => check(true)}
             >
-              {models.length ? 'Listeyi yenile' : 'Modelleri getir'}
+              {models.length ? msg('Listeyi yenile') : msg('Modelleri getir')}
             </button>
           </div>
           {manual ? (
             <input
-              aria-label="Model adı"
+              aria-label={msg('Model adı')}
               required
               value={model}
-              placeholder="Model adını elle gir"
+              placeholder={msg('Model adını elle gir')}
               onChange={(e) => updateModel(e.target.value)}
             />
           ) : (
             <select
-              aria-label="Model seç"
+              aria-label={msg('Model seç')}
               required
               value={selected}
               onChange={(e) => updateModel(e.target.value)}
             >
               <option value="" disabled>
-                {models.length} model · Bir model seç
+                {models.length} {msg('model · Bir model seç')}
               </option>
               {models.map((m) => (
                 <option key={m} value={m}>
@@ -269,9 +423,19 @@ export function NoteSettings({ back }: { back?: () => void }) {
               ))}
             </select>
           )}
+          <GenerationFields
+            value={editing.generation}
+            change={(generation) => {
+              edit({ ...editing, generation });
+              resetError();
+              notify('');
+            }}
+          />
           <p>
-            Test, seçtiğin modele kısa bir mesaj gönderir. Toplantı verisi
-            paylaşılmaz. Sağlayıcı ücret alabilir.
+            {tr(
+              'Bağlantı testi kısa bir mesaj gönderir. Yetenek testi araç çağrısı, JSON ve akışı ayrı isteklerle sınar. Toplantı verisi gönderilmez. Sağlayıcı ücret alabilir.',
+              'The connection test sends one short message. The capability test checks tools, JSON and streaming separately. No meeting data is sent. Provider charges may apply.',
+            )}
           </p>
           {error ||
             ((pending || status) && (
@@ -279,19 +443,31 @@ export function NoteSettings({ back }: { back?: () => void }) {
                 {pending || status}
               </p>
             ))}
+          <button
+            type="button"
+            disabled={busy || !ready || !selected.trim()}
+            onClick={(e) => {
+              if (e.currentTarget.form?.reportValidity())
+                void check(false, true);
+            }}
+          >
+            {tr('Model yeteneklerini test et', 'Test model capabilities')}
+          </button>
           <div className="row">
             <button disabled={busy} type="button" onClick={() => select()}>
-              Vazgeç
+              {msg('Vazgeç')}
             </button>
             <button
               type="button"
               disabled={busy || !ready || !selected.trim()}
-              onClick={() => check(false)}
+              onClick={(e) => {
+                if (e.currentTarget.form?.reportValidity()) void check(false);
+              }}
             >
-              Bağlantıyı test et
+              {msg('Bağlantıyı test et')}
             </button>
             <button className="primary" disabled={busy || !selected.trim()}>
-              Sağlayıcıyı kaydet
+              {msg('Sağlayıcıyı kaydet')}
             </button>
           </div>
         </fieldset>
@@ -301,16 +477,17 @@ export function NoteSettings({ back }: { back?: () => void }) {
   return (
     <>
       <div className="providerRow">
-        <strong>LLM sağlayıcıları</strong>
+        <strong>{msg('LLM sağlayıcıları')}</strong>
         <button disabled={busy} onClick={() => select(preset)}>
           <Plus />
-          Sağlayıcı ekle
+          {msg('Sağlayıcı ekle')}
         </button>
       </div>
       {!data.providers.length && (
         <p>
-          OpenAI veya kendi sunucunu ekleyerek tamamlanan toplantılardan not
-          oluşturabilirsin.
+          {msg(
+            'OpenAI veya kendi sunucunu ekleyerek tamamlanan toplantılardan not oluşturabilirsin.',
+          )}
         </p>
       )}
       {data.providers.map((p) => (
@@ -318,11 +495,13 @@ export function NoteSettings({ back }: { back?: () => void }) {
           {removing === p.id ? (
             <>
               <span>
-                {p.name} ve varsa anahtarı silinsin mi? Kayıtlı notların
-                korunur.
+                {p.name}{' '}
+                {msg(
+                  've varsa anahtarı silinsin mi? Kayıtlı notların korunur.',
+                )}
               </span>
               <button disabled={busy} onClick={() => remove('')}>
-                Vazgeç
+                {msg('Vazgeç')}
               </button>
               <button
                 className="red"
@@ -335,7 +514,7 @@ export function NoteSettings({ back }: { back?: () => void }) {
                   })
                 }
               >
-                Sil
+                {msg('Sil')}
               </button>
             </>
           ) : (
@@ -343,18 +522,19 @@ export function NoteSettings({ back }: { back?: () => void }) {
               <span>
                 <strong>{p.name}</strong> · {p.model}
                 <small>
-                  {p.base} · {p.hasKey ? 'Anahtar kayıtlı' : 'Anahtarsız'}
+                  {p.base} ·{' '}
+                  {p.hasKey ? msg('Anahtar kayıtlı') : msg('Anahtarsız')}
                 </small>
               </span>
               <button
-                aria-label={p.name + ' düzenle'}
+                aria-label={p.name + msg(' düzenle')}
                 disabled={busy}
                 onClick={() => select(p)}
               >
                 <Pencil />
               </button>
               <button
-                aria-label={p.name + ' sil'}
+                aria-label={p.name + msg(' sil')}
                 disabled={busy}
                 onClick={() => {
                   notify('');
@@ -367,8 +547,9 @@ export function NoteSettings({ back }: { back?: () => void }) {
           )}
         </div>
       ))}
+      <OutputLanguage target="notes" />
       <label>
-        Sistem talimatı · Tüm sağlayıcılar
+        {msg('Sistem talimatı · Tüm sağlayıcılar')}
         <textarea
           rows={6}
           value={system}
@@ -385,7 +566,7 @@ export function NoteSettings({ back }: { back?: () => void }) {
             setPrompt(data.defaultSystem);
           }}
         >
-          Varsayılana dön
+          {msg('Varsayılana dön')}
         </button>
         <button
           className="primary"
@@ -397,15 +578,15 @@ export function NoteSettings({ back }: { back?: () => void }) {
               await invoke('save_note_prompt', { prompt: system });
               await refresh();
               setPrompt(undefined);
-              notify('Sistem talimatı kaydedildi.');
+              notify(msg('Sistem talimatı kaydedildi.'));
             })
           }
         >
-          Talimatı kaydet
+          {msg('Talimatı kaydet')}
         </button>
       </div>
       {error || (status && <p role="status">{status}</p>)}
-      {back && <button onClick={back}>Toplantı notlarına dön</button>}
+      {back && <button onClick={back}>{msg('Toplantı notlarına dön')}</button>}
     </>
   );
 }
@@ -420,6 +601,9 @@ export function MeetingNotes({
   configure: () => void;
 }) {
   const { data, run, error, busy } = useSettings();
+  const [partial, stream] = useState('');
+  const running = useRef<AbortController | null>(null);
+  useEffect(() => () => running.current?.abort(), []);
   const saved = meeting.data.notes;
   const [compose, showForm] = useState(!saved);
   const [draft, setDraft] = useState<Note>();
@@ -428,36 +612,44 @@ export function MeetingNotes({
   const [input, change] = useState<string>();
   const provider =
     data?.providers.find((p) => p.id === id) ?? data?.providers[0];
-  const prompt = input ?? data?.defaultUser ?? '';
+  const prompt =
+    input ??
+    (locale() === 'en-US'
+      ? 'Summarize this meeting in a few sentences. List confirmed decisions, action items and open questions under separate headings. Include owners and deadlines where known. Omit repetition and unrelated conversation.'
+      : data?.defaultUser) ??
+    '';
   const note = draft ?? (!compose ? saved : undefined);
   return (
     <>
       <h2>
         {draft
-          ? 'Not önizlemesi'
+          ? msg('Not önizlemesi')
           : compose
-            ? 'Toplantıyı özetle'
-            : 'Toplantı notları'}
+            ? msg('Toplantıyı özetle')
+            : msg('Toplantı notları')}
       </h2>
       <p>{meeting.data.title}</p>
       {note ? (
         <>
           <p>
             {note.provider} · {note.model} ·{' '}
-            {new Date(note.createdAt).toLocaleString('tr-TR')}
+            {new Date(note.createdAt).toLocaleString(locale())}
           </p>
-          {note.outdated && <p>Bu nottan sonra transkript yenilendi.</p>}
+          {note.outdated && (
+            <p>{msg('Bu nottan sonra transkript yenilendi.')}</p>
+          )}
           {draft ? (
             <>
               <textarea
-                aria-label="Not taslağı"
+                aria-label={msg('Not taslağı')}
                 rows={12}
                 value={draft.text}
                 onChange={(e) => setDraft({ ...draft, text: e.target.value })}
               />
               <p>
-                Kaydetmeden kapatırsan taslak silinir. Kaydetmeden önce
-                kararları ve isimleri kontrol et.
+                {msg(
+                  'Kaydetmeden kapatırsan taslak silinir. Kaydetmeden önce kararları ve isimleri kontrol et.',
+                )}
               </p>
               <div className="row">
                 <button
@@ -467,7 +659,7 @@ export function MeetingNotes({
                     showForm(!saved);
                   }}
                 >
-                  Taslağı at
+                  {msg('Taslağı at')}
                 </button>
                 <button
                   className="primary"
@@ -480,7 +672,9 @@ export function MeetingNotes({
                     })
                   }
                 >
-                  {saved ? 'Kayıtlı notu değiştir' : 'Toplantıya kaydet'}
+                  {saved
+                    ? msg('Kayıtlı notu değiştir')
+                    : msg('Toplantıya kaydet')}
                 </button>
               </div>
             </>
@@ -492,10 +686,12 @@ export function MeetingNotes({
               {confirm ? (
                 <>
                   <p>
-                    Kaydedilen not silinsin mi? Transkript ve ses kaydı korunur.
+                    {msg(
+                      'Kaydedilen not silinsin mi? Transkript ve ses kaydı korunur.',
+                    )}
                   </p>
                   <div className="row">
-                    <button onClick={() => ask(false)}>Vazgeç</button>
+                    <button onClick={() => ask(false)}>{msg('Vazgeç')}</button>
                     <button
                       disabled={busy}
                       className="red"
@@ -507,15 +703,15 @@ export function MeetingNotes({
                         })
                       }
                     >
-                      Notu sil
+                      {msg('Notu sil')}
                     </button>
                   </div>
                 </>
               ) : (
                 <div className="row">
-                  <button onClick={() => ask(true)}>Notu sil</button>
+                  <button onClick={() => ask(true)}>{msg('Notu sil')}</button>
                   <button className="primary" onClick={() => showForm(true)}>
-                    Yeni özet hazırla
+                    {msg('Yeni özet hazırla')}
                   </button>
                 </div>
               )}
@@ -528,7 +724,7 @@ export function MeetingNotes({
             {provider ? (
               <>
                 <label>
-                  Sağlayıcı ve model
+                  {msg('Sağlayıcı ve model')}
                   <select
                     disabled={busy}
                     value={provider.id}
@@ -542,7 +738,7 @@ export function MeetingNotes({
                   </select>
                 </label>
                 <label>
-                  Bu toplantı için talimat
+                  {msg('Bu toplantı için talimat')}
                   <textarea
                     disabled={busy}
                     rows={5}
@@ -553,30 +749,56 @@ export function MeetingNotes({
                 <div className="noteInfo">
                   <strong>{provider.base}</strong>
                   <p>
-                    Özet oluşturduğunda talimatlar, konuşmacı adları ve zaman
-                    damgalı transkript bu adrese gönderilir. Ses dosyası
-                    paylaşılmaz.
+                    {msg(
+                      'Özet oluşturduğunda talimatlar, konuşmacı adları ve zaman damgalı transkript bu adrese gönderilir. Ses dosyası paylaşılmaz.',
+                    )}
                   </p>
                 </div>
                 {busy ? (
-                  <p role="status">
-                    Özet hazırlanıyor… Kapatırsan yanıtı göremezsin.
-                  </p>
+                  <>
+                    <p role="status">
+                      {tr('Özet hazırlanıyor…', 'Preparing summary…')}
+                    </p>
+                    <div className="bubble">{partial}</div>
+                    <button onClick={() => running.current?.abort()}>
+                      {tr('Durdur', 'Stop')}
+                    </button>
+                  </>
                 ) : (
                   <div className="row">
                     <button onClick={() => change(data.defaultUser)}>
-                      Varsayılana dön
+                      {msg('Varsayılana dön')}
                     </button>
                     <button
                       className="primary"
                       disabled={!prompt.trim()}
                       onClick={() =>
                         run(async () => {
-                          const text = await invoke<string>('generate_notes', {
-                            meetingId: meeting.id,
-                            providerId: provider.id,
-                            prompt,
-                          });
+                          const ctrl = new AbortController();
+                          running.current = ctrl;
+                          const text = await llm<string>(
+                            {
+                              kind: 'summary',
+                              base: provider.base,
+                              model: provider.model,
+                              meetingId: meeting.id,
+                              language: outputLanguage(
+                                'notes',
+                                meeting.data.language,
+                              ),
+                              providerId: provider.id,
+                              prompt,
+                            },
+                            ctrl.signal,
+                            stream,
+                            () =>
+                              stream(
+                                tr(
+                                  'Uzun kayıt bölümler halinde özetleniyor…',
+                                  'Summarizing a long recording in sections…',
+                                ),
+                              ),
+                          );
                           setDraft({
                             text,
                             provider: provider.name,
@@ -587,23 +809,25 @@ export function MeetingNotes({
                       }
                     >
                       <NotebookText />
-                      Özet oluştur
+                      {msg('Özet oluştur')}
                     </button>
                   </div>
                 )}
               </>
             ) : (
-              <p>Özet oluşturmak için önce bir LLM sağlayıcısı ekle.</p>
+              <p>
+                {msg('Özet oluşturmak için önce bir LLM sağlayıcısı ekle.')}
+              </p>
             )}
             {!busy && (
               <div className="row">
                 {saved && (
                   <button onClick={() => showForm(false)}>
-                    Kayıtlı nota dön
+                    {msg('Kayıtlı nota dön')}
                   </button>
                 )}
                 <button onClick={configure}>
-                  {provider ? 'Sağlayıcı ayarları' : 'Sağlayıcı ekle'}
+                  {provider ? msg('Sağlayıcı ayarları') : msg('Sağlayıcı ekle')}
                 </button>
               </div>
             )}

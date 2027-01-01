@@ -12,9 +12,18 @@ use tauri_plugin_whisper_core::{LiveDecoder, LiveModel, StreamEvent};
 struct TinyBackend {
     models: Option<Arc<tinyasr::Models>>,
     terms: Vec<String>,
+    english: bool,
 }
 
 impl TinyBackend {
+    fn language(&self) -> &'static str {
+        if self.english {
+            "en"
+        } else {
+            "tr"
+        }
+    }
+
     fn with_terms(input: &str) -> Result<Self> {
         if input.chars().count() > 500 {
             return Err(WhisperError::ModelLoadFailed(
@@ -34,6 +43,7 @@ impl TinyBackend {
         Ok(Self {
             models: None,
             terms,
+            english: false,
         })
     }
 }
@@ -58,7 +68,11 @@ impl AsrBackend for TinyBackend {
 
     fn load(&mut self, dir: &Path, _: bool) -> Result<()> {
         let mut models = tinyasr::Models::load(tinyasr::Files {
-            asr: &unpack(&dir.join("tr-az.tzf.gz"))?,
+            asr: &unpack(&dir.join(if self.english {
+                "en-ru-uk.tzf.gz"
+            } else {
+                "tr-az.tzf.gz"
+            }))?,
             vad: &unpack(&dir.join("silero_vad.onnx.gz"))?,
         })
         .map_err(|e| WhisperError::ModelLoadFailed(e.into()))?;
@@ -80,7 +94,7 @@ impl AsrBackend for TinyBackend {
             DecodingStrategy::Greedy => 1,
             DecodingStrategy::BeamSearch { beam_size } => beam_size.max(1),
         };
-        let lang = language.unwrap_or("tr");
+        let lang = language.unwrap_or(self.language());
         let mut decoder = tinyasr::Transcription::new(models, lang, beam)
             .map_err(WhisperError::InferenceFailed)?;
         if !self.terms.is_empty() {
@@ -129,28 +143,28 @@ impl LiveModel for TinyBackend {
             clock: Some(Box::new(move || start.elapsed().as_secs_f64())),
             ..Default::default()
         };
-        let mut session =
-            tinyasr::Session::new(models, "tr", options).map_err(WhisperError::InferenceFailed)?;
+        let mut session = tinyasr::Session::new(models, self.language(), options)
+            .map_err(WhisperError::InferenceFailed)?;
         if !self.terms.is_empty() {
             let phrases: Vec<_> = self.terms.iter().map(String::as_str).collect();
             session.set_context_phrases(&phrases, tinyasr::DEFAULT_CONTEXT_SCORE);
         }
-        Ok(Box::new(TinyLive(session)))
+        Ok(Box::new(TinyLive(session, self.language())))
     }
 }
 
-struct TinyLive<'a>(tinyasr::Session<'a>);
+struct TinyLive<'a>(tinyasr::Session<'a>, &'static str);
 
-fn events(raw: Vec<tinyasr::Event>) -> Vec<StreamEvent> {
+fn events(raw: Vec<tinyasr::Event>, lang: &str) -> Vec<StreamEvent> {
     raw.into_iter()
         .filter_map(|event| match event {
             tinyasr::Event::Partial { mut open, tail } => {
                 open.extend(tail);
                 Some(StreamEvent::Partial(
-                    segment(open, "tr").map(|s| s.text).unwrap_or_default(),
+                    segment(open, lang).map(|s| s.text).unwrap_or_default(),
                 ))
             }
-            tinyasr::Event::Commit(words) => segment(words, "tr").map(StreamEvent::Commit),
+            tinyasr::Event::Commit(words) => segment(words, lang).map(StreamEvent::Commit),
             // No paragraph model is loaded, so the engine never rewrites old text.
             tinyasr::Event::Eou { .. } | tinyasr::Event::Replace(_) => None,
         })
@@ -158,25 +172,32 @@ fn events(raw: Vec<tinyasr::Event>) -> Vec<StreamEvent> {
 }
 impl LiveDecoder for TinyLive<'_> {
     fn push(&mut self, pcm: &[f32]) -> Vec<StreamEvent> {
-        events(self.0.push(pcm))
+        events(self.0.push(pcm), self.1)
     }
     fn finish(&mut self) -> Vec<StreamEvent> {
-        events(self.0.finish())
+        events(self.0.finish(), self.1)
     }
 }
 
 fn bundled_models(
     dir: &Path,
     terms: &str,
-    enabled: bool,
+    enabled: Option<bool>,
+    language: String,
 ) -> Result<(
     TinyBackend,
     Option<tauri_plugin_whisper_core::diarization::pipeline::DiarizationPipeline>,
 )> {
     use tauri_plugin_whisper_core::diarization::pipeline::DiarizationPipeline;
     let mut model = TinyBackend::with_terms(terms)?;
+    model.english = match language.as_str() {
+        "tr" => false,
+        "en" => true,
+        _ => return Err(WhisperError::ModelLoadFailed("Unsupported language".into())),
+    };
     model.load(&dir.join("tinyasr"), false)?;
     let pipeline = enabled
+        .unwrap_or(false)
         .then(|| DiarizationPipeline::new(&dir.join("sortformer")))
         .transpose()?;
     Ok((model, pipeline))
@@ -184,7 +205,8 @@ fn bundled_models(
 
 #[tauri::command]
 pub async fn load_meeting_models(
-    enabled: bool,
+    enabled: Option<bool>,
+    language: String,
     app: tauri::AppHandle,
     terms: String,
     state: State<'_, WhisperPluginState>,
@@ -194,16 +216,20 @@ pub async fn load_meeting_models(
         .resource_dir()
         .map_err(|e| WhisperError::ModelLoadFailed(e.to_string()))?
         .join("resources");
-    let (model, pipeline) =
-        tauri::async_runtime::spawn_blocking(move || bundled_models(&dir, &terms, enabled))
-            .await
-            .map_err(|e| WhisperError::ModelLoadFailed(e.to_string()))??;
+    let (model, pipeline) = tauri::async_runtime::spawn_blocking(move || {
+        bundled_models(&dir, &terms, enabled, language)
+    })
+    .await
+    .map_err(|e| WhisperError::ModelLoadFailed(e.to_string()))??;
     let stream = state.stream.lock().unwrap();
     if stream.is_some() {
         return Err(WhisperError::StreamAlreadyActive);
     }
     *state.backend.lock().unwrap() = Some(Box::new(model));
-    *state.diarization.lock().unwrap() = pipeline;
+    // A language-only switch reuses the existing Sortformer pipeline.
+    if enabled.is_some() {
+        *state.diarization.lock().unwrap() = pipeline;
+    }
     Ok(())
 }
 
@@ -216,9 +242,12 @@ mod tests {
     #[ignore = "requires PACKAGED_RESOURCES pointing inside the built app"]
     fn offline_first_launch() {
         let root = std::env::var("PACKAGED_RESOURCES").unwrap();
-        let (backend, pipeline) = bundled_models(Path::new(&root), "", true).unwrap();
+        let (backend, pipeline) =
+            bundled_models(Path::new(&root), "", Some(true), "tr".into()).unwrap();
         assert!(backend.live_model().is_some());
         assert!(pipeline.is_some());
+        let (english, _) = bundled_models(Path::new(&root), "", None, "en".into()).unwrap();
+        assert!(english.decoder().is_ok());
     }
 
     #[test]
@@ -326,6 +355,55 @@ mod tests {
                         && s.end_ms <= pcm.len() as i64 / 16 + 100
                 );
             }
+        }
+    }
+
+    #[test]
+    #[ignore = "requires ASR_TEST_EN_WAV (16 kHz mono English speech with the word meeting)"]
+    fn english_meeting() {
+        let mut model = TinyBackend {
+            english: true,
+            ..Default::default()
+        };
+        model.load(Path::new("resources/tinyasr"), false).unwrap();
+        let mut wav = hound::WavReader::open(std::env::var("ASR_TEST_EN_WAV").unwrap()).unwrap();
+        let pcm: Vec<_> = wav
+            .samples::<i16>()
+            .map(|v| v.unwrap() as f32 / 32768.)
+            .collect();
+        let offline = model
+            .transcribe_advanced(
+                &pcm,
+                Some("en"),
+                DecodingStrategy::BeamSearch { beam_size: 3 },
+                None,
+            )
+            .unwrap();
+        let mut live = model.decoder().unwrap();
+        let events = pcm
+            .chunks(320)
+            .flat_map(|chunk| live.push(chunk))
+            .collect::<Vec<_>>();
+        let commits = events
+            .into_iter()
+            .chain(live.finish())
+            .filter_map(|e| {
+                if let StreamEvent::Commit(s) = e {
+                    Some(s)
+                } else {
+                    None
+                }
+            })
+            .collect();
+        for result in [offline, commits] {
+            assert!(result.iter().all(|s| s.language.as_deref() == Some("en")));
+            let text = result
+                .iter()
+                .map(|s| s.text.as_str())
+                .collect::<Vec<_>>()
+                .join(" ");
+            println!("{text}");
+            assert!(text.to_lowercase().contains("meeting"));
         }
     }
 }

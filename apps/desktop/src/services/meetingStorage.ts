@@ -1,3 +1,4 @@
+import { msg } from '../i18n';
 import { invoke } from '@tauri-apps/api/core';
 import { Meeting, MeetingData } from '../types';
 
@@ -14,8 +15,23 @@ export const pending = (m: Meeting) =>
   hasAudio(m) && (!m.data.segments.length || m.interrupted || !!m.data.issue);
 export const speaker = (m: Meeting, id: string) =>
   m.data.names[id] ||
-  (id === 'speaker_unknown'
-    ? 'Konuşmacı'
-    : id.replace(/^speaker_(\d+)$/, (_, n) => 'Konuşmacı ' + (Number(n) + 1)));
+  (id === 'Sen'
+    ? msg('Sen')
+    : id === 'speaker_unknown'
+      ? msg('Konuşmacı')
+      : id.replace(
+          /^speaker_(\d+)$/,
+          (_, n) => msg('Konuşmacı ') + (Number(n) + 1),
+        ));
 export const speakers = (m: Meeting) =>
   Array.from(new Set(m.data.segments.map((s) => s.speaker_id)));
+
+export function sourceLabel(data: MeetingData) {
+  if (data.source === 'mic') return msg('Mikrofon');
+  if (data.source === 'both')
+    return data.sourceName.replace(
+      / \+ (mikrofon|microphone)$/,
+      msg(' + mikrofon'),
+    );
+  return data.sourceName;
+}

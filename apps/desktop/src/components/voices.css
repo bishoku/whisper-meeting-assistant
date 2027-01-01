@@ -1,0 +1,75 @@
+.voiceSettings {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.voiceSettings small,
+.enroll small {
+  display: block;
+  margin-top: 4px;
+}
+.voiceSettings [role='alert'],
+.enroll [role='alert'] {
+  color: #ad3030;
+}
+.profileItem,
+.voiceSuggestion {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border-radius: 12px;
+  background: #f5f6fd;
+  padding: 9px 12px;
+  overflow-wrap: anywhere;
+}
+.profileItem > span,
+.voiceSuggestion span {
+  flex: 1;
+  min-width: 90px;
+}
+.profileItem input {
+  min-width: 0;
+  margin: 0;
+}
+.profileItem svg,
+.voiceSuggestion svg {
+  color: var(--accent);
+}
+.profileItem button,
+.voiceSuggestion button {
+  padding: 7px 10px;
+  font-size: 12px;
+}
+.voiceSuggestion {
+  margin-top: 8px;
+  flex-wrap: wrap;
+  font-size: 13px;
+}
+.enroll {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 12px;
+}
+.enroll summary {
+  cursor: pointer;
+  color: var(--accent);
+  font-weight: 600;
+}
+.enroll p {
+  margin: 10px 0;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.enroll label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 12px 0;
+}
+.enroll input {
+  margin: 0;
+  width: auto;
+}
+.noteTabs {
+  flex-wrap: wrap;
+}

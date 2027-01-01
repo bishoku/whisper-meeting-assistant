@@ -1,3 +1,4 @@
+import { msg, locale } from '../i18n';
 export interface ExportableSegment {
   speaker_id: string;
   text: string;
@@ -46,20 +47,20 @@ export function formatDurationHuman(ms: number): string {
   const sec = Math.floor(ms / 1000);
   const m = Math.floor(sec / 60);
   const s = sec % 60;
-  return `${m} dk ${s} sn`;
+  return `${m}${msg(' dk ')}${s}${msg(' sn')}`;
 }
 
 export function exportToTxt({
   title,
-  dateStr = new Date().toLocaleString('tr-TR'),
+  dateStr = new Date().toLocaleString(locale()),
   durationMs,
   segments,
   getSpeakerDisplayName,
 }: ExportMeetingOptions): string {
-  const header = `${title.toUpperCase()}\nTarih: ${dateStr}\nToplam Süre: ${formatDurationHuman(durationMs)}\nSegment Sayısı: ${segments.length}\n${'='.repeat(45)}\n\n`;
+  const header = `${title.toLocaleUpperCase(locale())}\n${msg('Tarih')}: ${dateStr}${msg('\nToplam Süre: ')}${formatDurationHuman(durationMs)}${msg('\nSegment Sayısı: ')}${segments.length}\n${'='.repeat(45)}\n\n`;
 
   const body = segments
-    .map(seg => {
+    .map((seg) => {
       const spk = getSpeakerDisplayName(seg.speaker_id);
       const time = `${formatMsToShortTime(seg.start_ms)} - ${formatMsToShortTime(seg.end_ms)}`;
       return `[${time}] ${spk}: ${seg.text.trim()}`;
@@ -85,15 +86,15 @@ export function exportToSrt({
 
 export function exportToMarkdown({
   title,
-  dateStr = new Date().toLocaleString('tr-TR'),
+  dateStr = new Date().toLocaleString(locale()),
   durationMs,
   segments,
   getSpeakerDisplayName,
 }: ExportMeetingOptions): string {
-  const header = `# ${title}\n\n- **Tarih:** ${dateStr}\n- **Toplam Süre:** ${formatDurationHuman(durationMs)}\n- **Konuşma Parçaları:** ${segments.length}\n\n---\n\n### Toplantı Transkripti\n\n`;
+  const header = `# ${title}\n\n- **${msg('Tarih')}:** ${dateStr}${msg('\n- **Toplam Süre:** ')}${formatDurationHuman(durationMs)}${msg('\n- **Konuşma Parçaları:** ')}${segments.length}${msg('\n\n---\n\n### Toplantı Transkripti\n\n')}`;
 
   const body = segments
-    .map(seg => {
+    .map((seg) => {
       const spk = getSpeakerDisplayName(seg.speaker_id);
       const time = `${formatMsToShortTime(seg.start_ms)} - ${formatMsToShortTime(seg.end_ms)}`;
       return `**${spk}** \`[${time}]\`\n${seg.text.trim()}\n`;
@@ -115,7 +116,7 @@ export function exportToJson({
     date: dateStr,
     duration_ms: durationMs,
     segment_count: segments.length,
-    segments: segments.map(seg => ({
+    segments: segments.map((seg) => ({
       speaker_id: seg.speaker_id,
       speaker_name: getSpeakerDisplayName(seg.speaker_id),
       start_ms: seg.start_ms,
@@ -126,7 +127,11 @@ export function exportToJson({
   return JSON.stringify(data, null, 2);
 }
 
-export function downloadFile(content: string, filename: string, mimeType: string): void {
+export function downloadFile(
+  content: string,
+  filename: string,
+  mimeType: string,
+): void {
   const blob = new Blob([content], { type: `${mimeType};charset=utf-8` });
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');

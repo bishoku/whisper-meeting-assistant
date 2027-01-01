@@ -1,3 +1,11 @@
+import {
+  enabled as voicesEnabled,
+  speakerEdit,
+  session as voiceSession,
+} from '../services/voices';
+import type { Language } from '../i18n';
+import { errorMessage, msg, locale } from '../i18n';
+import { useAssistant } from './useAssistant';
 import { useState, useEffect, useRef } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { listen, once } from '@tauri-apps/api/event';
@@ -13,7 +21,9 @@ import * as store from '../services/meetingStorage';
 
 const core = <T = void>(name: string, args?: Record<string, unknown>) =>
   invoke<T>('plugin:whisper-core|' + name, args);
-export function useMeetings() {
+export function useMeetings(
+  ensureLanguage: (language: Language) => Promise<void>,
+) {
   const [items, setItems] = useState<Meeting[]>([]);
   const [selected, select] = useState('');
   const [busy, setBusy] = useState('');
@@ -21,7 +31,8 @@ export function useMeetings() {
   const [notice, setNotice] = useState('');
   const [live, setLive] = useState(false);
   const [unsaved, setUnsaved] = useState(false);
-  const [partial, setPartial] = useState('');
+  const [partial, setPartial] = useState({ Mic: '', System: '' });
+  const [recent, setRecent] = useState<Meeting['data']['segments'][number]>();
   const [progress, setProgress] = useState(0);
   const draft = useRef<Meeting | null>(null);
   const aliases = useRef<Record<string, string>>({});
@@ -29,6 +40,13 @@ export function useMeetings() {
   const queued = useRef(Promise.resolve());
   const current = items.find((m) => m.id === selected);
   const locked = !!busy || live || unsaved;
+  const assistant = useAssistant(
+    items,
+    draft,
+    (id, snapshot) =>
+      setItems((old) => old.map((m) => (m.id === id ? { ...m, snapshot } : m))),
+    setError,
+  );
   const put = (m: Meeting) =>
     setItems((old) =>
       old.some((x) => x.id === m.id)
@@ -38,7 +56,7 @@ export function useMeetings() {
   const refresh = async () => setItems(await store.list());
   useEffect(() => {
     localStorage.removeItem('whisper_saved_meetings');
-    refresh().catch((e) => setError(String(e)));
+    refresh().catch((e) => setError(errorMessage(e)));
   }, []);
   async function task(label: string, fn: () => Promise<void>) {
     setBusy(label);
@@ -47,7 +65,7 @@ export function useMeetings() {
     try {
       await fn();
     } catch (e) {
-      setError(String(e));
+      setError(errorMessage(e));
     } finally {
       setBusy('');
     }
@@ -72,7 +90,9 @@ export function useMeetings() {
           .then(async () => {
             await store.save(m);
           })
-          .catch((e) => setError('Geçici kayıt yazılamadı. ' + e));
+          .catch((e) =>
+            setError(msg('Geçici kayıt yazılamadı. ') + errorMessage(e)),
+          );
     }, 5000);
     return () => {
       clearInterval(timer);
@@ -81,8 +101,7 @@ export function useMeetings() {
   }, [live]);
   async function connect() {
     const partials = { Mic: '', System: '' };
-    const show = () =>
-      setPartial(Object.values(partials).filter(Boolean).join(' · '));
+    const show = () => setPartial({ ...partials });
     listeners.current.push(
       await listen<PartialResultPayload>(
         'whisper-core-partial-result',
@@ -90,7 +109,10 @@ export function useMeetings() {
           if (p.channel) {
             partials[p.channel] = p.text;
             show();
-          } else setPartial(p.text);
+          } else {
+            partials.Mic = p.text;
+            show();
+          }
         },
       ),
     );
@@ -99,6 +121,7 @@ export function useMeetings() {
         'whisper-core-diarized-result',
         ({ payload }) => {
           if (!draft.current) return;
+          assistant.skip(payload.segments);
           const segments = [...draft.current.data.segments];
           for (const seg of payload.segments) {
             partials[seg.channel] = '';
@@ -112,8 +135,11 @@ export function useMeetings() {
                   x.start_ms === seg.start_ms &&
                   x.text === seg.text,
               )
-            )
-              segments.push({ ...seg, speaker_id });
+            ) {
+              const added = { ...seg, speaker_id };
+              segments.push(added);
+              setRecent(added);
+            }
           }
           show();
           patch({ segments: segments.sort((a, b) => a.start_ms - b.start_ms) });
@@ -123,29 +149,32 @@ export function useMeetings() {
   }
   function disconnect() {
     listeners.current.splice(0).forEach((f) => f());
-    setPartial('');
+    setPartial({ Mic: '', System: '' });
+    setRecent(undefined);
   }
   function start(
     title: string,
     source: AudioSource,
     target: CapturableApp | undefined,
     audio: boolean,
+    language: Language,
   ) {
-    return task('Başlatılıyor…', async () => {
+    return task(msg('Başlatılıyor…'), async () => {
       if (source !== 'mic') {
         if (
           !target ||
           !(await core<boolean>('check_screen_capture_permission'))
         )
-          throw Error('Uygulama ve kayıt iznini kontrol edin.');
+          throw Error(msg('Uygulama ve kayıt iznini kontrol edin.'));
         const apps = await core<CapturableApp[]>('list_capturable_apps');
         if (!apps.some((a) => a.bundle_id === target.bundle_id))
-          throw Error('Seçilen uygulama kapalı. Listeyi yenileyin.');
+          throw Error(msg('Seçilen uygulama kapalı. Listeyi yenileyin.'));
       }
+      await ensureLanguage(language);
       const sourceName =
         source === 'mic'
-          ? 'Mikrofon'
-          : target!.name + (source === 'both' ? ' + mikrofon' : '');
+          ? msg('Mikrofon')
+          : target!.name + (source === 'both' ? msg(' + mikrofon') : '');
       const now = new Date();
       const m = await store.create(
         {
@@ -153,10 +182,12 @@ export function useMeetings() {
             title.trim() ||
             sourceName +
               ' · ' +
-              now.toLocaleTimeString('tr-TR', {
+              now.toLocaleTimeString(locale(), {
                 hour: '2-digit',
                 minute: '2-digit',
               }),
+          language,
+          links: assistant.plan.enabled ? assistant.plan.links : [],
           createdAt: now.toISOString(),
           source,
           sourceName,
@@ -170,8 +201,12 @@ export function useMeetings() {
       aliases.current = {};
       const undo: (() => Promise<unknown>)[] = [];
       try {
+        if (voicesEnabled() && source !== 'mic') {
+          await voiceSession(m.id);
+          undo.push(() => voiceSession(null));
+        }
         await connect();
-        await core('start_stream', { context: { language: 'tr' } });
+        await core('start_stream', { context: { language } });
         undo.push(() => core('stop_stream'));
         if (audio) {
           await core('start_recording', {
@@ -195,6 +230,7 @@ export function useMeetings() {
         if (target) localStorage.setItem('lastBundle', target.bundle_id);
         put(draft.current);
         select(m.id);
+        assistant.start();
         setLive(true);
       } catch (e) {
         for (const cleanup of undo.reverse())
@@ -204,7 +240,7 @@ export function useMeetings() {
         await store.save(m, true);
         await store.remove(m.id);
         await refresh();
-        throw Error('Başlatılamadı. ' + e);
+        throw Error(msg('Başlatılamadı. ') + errorMessage(e));
       }
     });
   }
@@ -214,17 +250,19 @@ export function useMeetings() {
     const m = await store.save(draft.current!, true);
     put(m);
     draft.current = null;
+    assistant.done(m);
     setUnsaved(false);
-    setNotice('Toplantı arşive kaydedildi.');
+    setNotice(msg('Toplantı arşive kaydedildi.'));
   }
   function stop() {
-    return task('Tamamlanıyor…', async () => {
+    return task(msg('Tamamlanıyor…'), async () => {
       const m = draft.current!;
+      assistant.stopTimer();
       setLive(false);
       const durationMs = Date.now() - Date.parse(m.data.createdAt);
       const errors: string[] = [];
       const report = (e: unknown) => {
-        errors.push(String(e));
+        errors.push(errorMessage(e));
       };
       if (m.data.source !== 'sck') await invoke('stop_capture').catch(report);
       if (m.data.source !== 'mic') await core('stop_sck_capture').catch(report);
@@ -238,6 +276,8 @@ export function useMeetings() {
         await Promise.race([drained, new Promise((r) => setTimeout(r, 2000))]);
         off();
       }
+      if (voicesEnabled() && m.data.source !== 'mic')
+        await voiceSession(null).catch(report);
       if (m.wavPath) await core('stop_recording').catch(report);
       disconnect();
       patch({ durationMs, issue: errors.join(' ') || undefined });
@@ -250,26 +290,27 @@ export function useMeetings() {
       return;
     }
     if (current)
-      return task('Kaydediliyor…', async () =>
+      return task(msg('Kaydediliyor…'), async () =>
         put(
           await store.save({ ...current, data: { ...current.data, ...data } }),
         ),
       );
   }
-  function rename(id: string, name: string, merge: string) {
+  function rename(id: string, name: string, merge: string, profile?: string) {
     const m = draft.current || current!;
-    if (!merge) return edit({ names: { ...m.data.names, [id]: name.trim() } });
-    for (const key in aliases.current)
-      if (aliases.current[key] === id) aliases.current[key] = merge;
-    aliases.current[id] = merge;
-    return edit({
-      segments: m.data.segments.map((s) =>
-        s.speaker_id === id ? { ...s, speaker_id: merge } : s,
-      ),
-    });
+    if (merge && live) {
+      for (const key in aliases.current)
+        if (aliases.current[key] === id) aliases.current[key] = merge;
+      aliases.current[id] = merge;
+    }
+    return edit(speakerEdit(m, id, name, merge, profile));
   }
-  function transcribe(m: Meeting) {
-    return task('Yazıya dökülüyor', async () => {
+  function transcribe(
+    m: Meeting,
+    language: Language = m.data.language || 'tr',
+  ) {
+    return task(msg('Yazıya dökülüyor'), async () => {
+      await ensureLanguage(language);
       setProgress(0);
       const off = await listen<{ percent: number }>(
         'whisper-core-recording-transcribe-progress',
@@ -278,10 +319,10 @@ export function useMeetings() {
       try {
         const result = await core<RecordingTranscript>('transcribe_recording', {
           recordingPath: m.wavPath,
-          language: 'tr',
+          language,
         });
         if (!result.segments.length)
-          throw Error('Konuşma bulunamadı. Mevcut içerik korundu.');
+          throw Error(msg('Konuşma bulunamadı. Mevcut içerik korundu.'));
         const segments =
           m.data.source === 'mic'
             ? result.segments.map((s) => ({ ...s, speaker_id: 'Sen' }))
@@ -292,8 +333,10 @@ export function useMeetings() {
               ...m,
               data: {
                 ...m.data,
+                language,
                 segments,
                 names: {},
+                speakerProfiles: {},
                 notes: m.data.notes && { ...m.data.notes, outdated: true },
                 durationMs: result.duration_ms,
                 issue: undefined,
@@ -302,14 +345,14 @@ export function useMeetings() {
             true,
           ),
         );
-        setNotice('Metin güncellendi.');
+        setNotice(msg('Metin güncellendi.'));
       } finally {
         off();
       }
     });
   }
   function remove(rows: Meeting[], audioOnly: boolean) {
-    return task('Siliniyor…', async () => {
+    return task(msg('Siliniyor…'), async () => {
       let missing = 0,
         done = 0;
       const failures: string[] = [];
@@ -319,26 +362,36 @@ export function useMeetings() {
           done++;
           if (!audioOnly && row.id === selected) select('');
         } catch (e) {
-          failures.push(row.data.title + ' · ' + e);
+          failures.push(row.data.title + ' · ' + errorMessage(e));
         }
       }
       await refresh();
-      setNotice(
-        (audioOnly ? done + ' ses kaydı' : done + ' toplantı') +
-          ' silindi.' +
-          (missing ? ' ' + missing + ' ses dosyası zaten yoktu.' : ''),
-      );
+      if (audioOnly && rows.length === 1 && done === 1) {
+        setNotice(
+          missing
+            ? msg('Eksik ses bağlantısı kaldırıldı.')
+            : msg('Ses kaydı silindi. Toplantı korundu.'),
+        );
+        return;
+      }
+      if (done)
+        setNotice(
+          (audioOnly ? done + msg(' ses kaydı') : done + msg(' toplantı')) +
+            msg(' silindi.') +
+            (missing ? ' ' + missing + msg(' ses dosyası zaten yoktu.') : ''),
+        );
       if (failures.length)
         setError(
           failures.length +
-            ' işlem başarısız. Tekrar deneyin. ' +
+            msg(' işlem başarısız. Tekrar deneyin. ') +
             failures.join(' / '),
         );
     });
   }
   return {
+    assistant,
     favorite: (m: Meeting) =>
-      task('Kaydediliyor…', async () =>
+      task(msg('Kaydediliyor…'), async () =>
         put(
           await store.save({
             ...m,
@@ -357,18 +410,20 @@ export function useMeetings() {
     error,
     setError,
     partial,
+    recent,
+    micId: aliases.current.Sen || 'Sen',
     progress,
     unsaved,
     start,
     stop,
     edit,
     async saveNotes(notes: Meeting['data']['notes']) {
-      if (!current || locked) throw Error('Toplantı kayda hazır değil.');
+      if (!current || locked) throw Error(msg('Toplantı kayda hazır değil.'));
       put(await store.save({ ...current, data: { ...current.data, notes } }));
     },
     rename,
     transcribe,
     remove,
-    retry: () => task('Kaydediliyor…', finish),
+    retry: () => task(msg('Kaydediliyor…'), finish),
   };
 }

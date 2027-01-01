@@ -87,8 +87,7 @@ svg[width='24'] {
   width: 17px;
   height: 17px;
 }
-button.primary,
-.brand i {
+button.primary {
   color: white;
   background: var(--accent);
   border: 0;
@@ -153,13 +152,6 @@ footer,
   height: 82px;
   flex: none;
   padding-left: 4px;
-}
-.brand i {
-  width: 33px;
-  height: 33px;
-  display: grid;
-  place-items: center;
-  border-radius: 10px;
 }
 aside > .primary {
   min-height: 41px;
@@ -838,4 +830,297 @@ button.noteAction {
   color: #176848;
   background: #edf9f3;
   padding: 9px 12px;
+}
+
+.providerForm .generation {
+  background: #f7f8fc;
+  padding: 12px 14px;
+  border-radius: 12px;
+}
+.generation summary {
+  font-weight: 600;
+  cursor: pointer;
+  color: var(--accent);
+}
+.generation > div,
+.generation p,
+.generation button {
+  margin-top: 13px;
+}
+.generationRow {
+  display: grid;
+  grid-template-columns: 1.12fr 1fr 1fr;
+  gap: 12px;
+  font-size: 13px;
+  margin-top: 8px;
+}
+.generationRow label {
+  min-width: 0;
+}
+.notesDialog .generationRow select,
+.notesDialog .generationRow input {
+  height: 39px;
+  margin-top: 6px;
+  padding: 6px 9px;
+}
+
+.meetingFields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 155px;
+  gap: 14px;
+}
+.meetingFields label {
+  min-width: 0;
+}
+.meetingFields select {
+  width: 100%;
+}
+@media (max-width: 760px) {
+  .meetingFields {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* Saved meeting and library */
+.savedHeader {
+  flex: none;
+  min-height: 60px;
+  padding: 0 24px;
+}
+.meetingActions,
+.meetingMeta,
+.catalogSearch {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.meetingActions {
+  margin-left: auto;
+  color: #22304c;
+}
+.meetingActions > button,
+.meetingMenu > button {
+  padding: 8px 12px;
+  height: 36px;
+}
+.meetingMenu {
+  position: relative;
+}
+.meetingMenu > button {
+  padding: 8px;
+}
+.meetingMenu [role='group'] {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  z-index: 10;
+  width: 266px;
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 6px;
+  box-shadow: 0 10px 40px #19265722;
+}
+.meetingMenu [role='group'] button {
+  display: flex;
+  width: 100%;
+  justify-content: flex-start;
+  border: none;
+  white-space: normal;
+  text-align: left;
+}
+.meetingMenu hr {
+  border: none;
+  border-top: 1px solid var(--line);
+  margin: 5px;
+}
+.savedSummary {
+  padding: 17px 25px 14px;
+}
+.savedSummary h1 {
+  font-size: 22px;
+  overflow-wrap: anywhere;
+}
+.savedSummary > .row {
+  gap: 3px;
+}
+.meetingMeta {
+  flex-wrap: wrap;
+  margin-top: 11px;
+  gap: 8px 14px;
+}
+.meetingMeta .tags,
+.meetingMeta .people {
+  margin: 0;
+}
+.meetingMeta .tags .newtag,
+.participants summary {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: #566482;
+  font-size: 12px;
+  cursor: pointer;
+  border: none;
+  padding: 5px 0;
+  font-weight: 500;
+}
+.participants summary::-webkit-details-marker {
+  display: none;
+}
+.participants[open] {
+  width: 100%;
+}
+.participants[open] summary svg:last-child {
+  transform: rotate(180deg);
+}
+.participants .people {
+  margin-top: 6px;
+  gap: 6px;
+}
+.savedSummary + .feed {
+  padding: 8px 18px 30px;
+}
+.feed .line.savedLine {
+  gap: 12px;
+  padding: 11px 8px;
+  flex-wrap: nowrap;
+  align-items: flex-start;
+}
+.savedLine > div {
+  min-width: 0;
+}
+.savedLine > div button {
+  font-size: 13px;
+  background: transparent;
+  padding: 4px 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.savedLine > div button:hover:enabled {
+  text-decoration: underline;
+  background: none;
+}
+.savedLine .timestamp {
+  background: transparent;
+}
+.savedLine + .savedLine {
+  border-top: 1px solid #f1f3f8;
+}
+aside .brand {
+  height: 68px;
+}
+aside .researchAction {
+  border: 0;
+  background: transparent;
+  margin: 6px 0 12px;
+}
+.catalogSearch {
+  gap: 6px;
+  margin-bottom: 10px;
+}
+.catalogSearch .search {
+  min-width: 0;
+  flex: 1;
+  margin: 0;
+}
+.catalogSearch input {
+  min-width: 0;
+}
+.catalogSearch > button {
+  padding: 9px;
+}
+.catalogSearch > button[aria-expanded='true'] {
+  color: var(--accent);
+  background: var(--soft);
+}
+.resetFilters {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  color: var(--accent);
+  font-size: 12px;
+  margin: 6px 0 0;
+  padding: 6px;
+}
+.archiveCleanup,
+.panelOptions {
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+}
+.archiveCleanup summary,
+.panelOptions summary {
+  cursor: pointer;
+  font-size: 13px;
+  color: var(--muted);
+}
+.archiveCleanup button,
+.panelOptions .providerRow {
+  margin-top: 8px;
+}
+.setup .meetingOptions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+.setup .meetingOptions .toggle {
+  height: 100%;
+  padding: 13px;
+  gap: 9px;
+}
+.setup .meetingOptions small {
+  line-height: 1.35;
+}
+@media (max-width: 760px) {
+  .setup .meetingOptions {
+    grid-template-columns: 1fr;
+  }
+}
+@media (max-height: 770px) {
+  .setup {
+    padding: 18px 0;
+  }
+  .setup fieldset {
+    gap: 15px;
+    margin-top: 17px;
+  }
+}
+.setup .expandedOptions {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+@media (max-width: 960px) {
+  .catalogSearch input {
+    font-size: 12px;
+    padding-inline: 5px;
+  }
+  .setup .meetingOptions .toggle {
+    padding: 10px;
+    gap: 7px;
+  }
+  .setup .meetingOptions small {
+    font-size: 11px;
+  }
+}
+@media (max-height: 680px) {
+  .setup .hero {
+    height: 48px;
+  }
+  .setup .wave {
+    transform: scale(0.75);
+    transform-origin: right center;
+  }
+  .setup .hero h1 {
+    font-size: 23px;
+  }
+  .setup .start {
+    position: sticky;
+    bottom: 10px;
+    z-index: 1;
+    box-shadow: 0 0 0 6px white;
+  }
+  .setup .start:disabled {
+    background: #aaa7e7;
+    opacity: 1;
+  }
 }

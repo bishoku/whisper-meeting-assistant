@@ -92,6 +92,10 @@ recordings/
 # Generated model weights
 /apps/desktop/src-tauri/resources/tinyasr/*.gz*
 /apps/desktop/src-tauri/resources/sortformer/*.onnx*
+/apps/desktop/src-tauri/resources/wespeaker/*.onnx*
 
 # Local product review
 /urun-raporu/
+
+/apps/desktop/src-tauri/resources/memory/*.onnx*
+/apps/desktop/src-tauri/resources/memory/tokenizer.json*

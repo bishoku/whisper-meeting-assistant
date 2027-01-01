@@ -1,0 +1,217 @@
+.voiceStrip {
+  display: flex;
+  gap: 6px;
+  align-items: flex-start;
+  margin: 14px -6px -6px;
+  padding: 2px 3px 4px;
+  overflow-x: auto;
+}
+.neutralVoice {
+  color: #5f6c88;
+}
+.voiceStrip .voicePerson {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  flex: 1 1 82px;
+  min-width: 64px;
+  max-width: 104px;
+  padding: 6px 3px 4px;
+  gap: 5px;
+  border: 0;
+  background: none;
+  border-radius: 12px;
+  font-size: 13px;
+  font-weight: 550;
+}
+.voiceStrip .voicePerson:has(.voiceMeter):not(.systemVoice) {
+  min-width: 82px;
+}
+.voiceStrip .systemVoice {
+  margin-left: auto;
+}
+.voiceAvatar {
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  background: color-mix(in srgb, currentColor 12%, white);
+  font-weight: 650;
+  font-size: 16px;
+  letter-spacing: -0.4px;
+}
+.voicePerson .voiceAvatar:before,
+.commitRing {
+  content: '';
+  position: absolute;
+  inset: -4px;
+  border-radius: 50%;
+  border: 2px solid currentColor;
+  pointer-events: none;
+}
+.voicePerson .voiceAvatar:before {
+  opacity: var(--intensity, 0);
+  transition: opacity 0.14s;
+}
+.commitRing {
+  animation: speakerConfirmed 1.3s ease-out both;
+}
+@keyframes speakerConfirmed {
+  0%,
+  34% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.09);
+  }
+}
+.voiceName {
+  width: 100%;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: #25304b;
+  margin-top: 3px;
+}
+.voiceMeta {
+  font-size: 11px;
+  font-weight: 450;
+  font-variant-numeric: tabular-nums;
+  color: #63708a;
+  line-height: 15px;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.voiceMeter,
+.speakingDots {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 15px;
+  color: var(--accent);
+}
+.systemVoice .voiceMeter {
+  color: var(--muted);
+}
+.voiceMeter i,
+.speakingDots i {
+  width: 3px;
+  height: 15px;
+  border-radius: 3px;
+  background: currentColor;
+  transform: scaleY(0.14);
+  transition: transform 0.1s linear;
+}
+.voiceLine {
+  display: flex;
+  align-items: flex-start;
+  gap: 13px;
+  padding: 13px 12px;
+  scroll-margin: 14px;
+  border-radius: 14px;
+  animation: turnIn 0.2s ease-out;
+}
+.voiceLine > div {
+  min-width: 0;
+}
+.voiceLine .voiceAvatar {
+  width: 35px;
+  height: 35px;
+  font-size: 13px;
+}
+.voiceLine button,
+.voiceLine strong {
+  background: none;
+  border: none;
+  padding: 0;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+.voiceLine time {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+  margin-left: 10px;
+}
+.voiceLine p {
+  margin-top: 3px;
+  line-height: 1.6;
+  font-size: 15px;
+  color: #24314b;
+}
+.voiceLine.incoming {
+  background: color-mix(in srgb, currentColor 7%, white);
+  margin: 4px 0;
+}
+.speakingDots {
+  vertical-align: middle;
+  margin-left: 8px;
+  color: inherit;
+}
+.speakingDots i {
+  height: 10px;
+  animation: partialVoice 0.7s ease-in-out infinite alternate;
+}
+.speakingDots i:nth-child(2) {
+  animation-delay: -0.4s;
+  height: 14px;
+}
+.speakingDots i:last-child {
+  animation-delay: -0.85s;
+}
+@keyframes partialVoice {
+  from {
+    transform: scaleY(0.28);
+  }
+  to {
+    transform: scaleY(1);
+  }
+}
+@keyframes turnIn {
+  from {
+    opacity: 0.35;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+@media (max-height: 710px) {
+  .liveSummary.summary {
+    padding: 12px 18px;
+  }
+  .liveSummary h1 {
+    font-size: 20px;
+  }
+  .liveSummary .voiceStrip {
+    margin-top: 6px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .voiceMeter i,
+  .voicePerson .voiceAvatar:before {
+    transition: none;
+  }
+  .voiceLine,
+  .speakingDots i,
+  .commitRing {
+    animation: none;
+  }
+  .speakingDots i {
+    transform: scaleY(0.65);
+  }
+  .commitRing {
+    display: none;
+  }
+}

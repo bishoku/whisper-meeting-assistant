@@ -1,0 +1,79 @@
+.archiveOptions,
+.archiveTurn details {
+  font-size: 12px;
+  color: #475569;
+  overflow-wrap: anywhere;
+}
+.archiveOptions {
+  padding: 10px 16px;
+  border-bottom: 1px solid #e2e8f0;
+  max-height: 32vh;
+  overflow: auto;
+  flex: none;
+}
+.archiveOptions summary,
+.archiveTurn summary {
+  cursor: pointer;
+  line-height: 1.6;
+}
+.chatOptions {
+  display: grid;
+  gap: 8px;
+  border: 0;
+  min-width: 0;
+  padding: 10px 0 0;
+  margin: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+.chatOptions label {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.chatOptions input,
+.chatOptions select {
+  min-width: 0;
+  width: 100%;
+}
+.chatOptions label.includeNotes {
+  display: flex;
+  align-items: center;
+}
+.chatOptions .includeNotes input {
+  width: auto;
+}
+.archiveTurn .turnActions {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 10px;
+}
+.archiveTurn .turnActions button,
+.chatSource button,
+.archiveTurn button.cite {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 6px;
+  font-size: 12px;
+}
+.archiveTurn button.cite {
+  background: #eaf2ff;
+  color: #1856a7;
+  margin: 0 3px;
+  font-variant-numeric: tabular-nums;
+}
+.chatSource {
+  border-top: 1px solid #e2e8f0;
+  padding: 6px 0;
+  line-height: 1.6;
+}
+.archiveOptions ~ .panelFoot {
+  overflow: auto;
+  max-height: 35vh;
+  overflow-wrap: anywhere;
+  flex: none;
+}
+.archiveOptions ~ .panelFoot p {
+  margin: 0 0 8px;
+  font-size: 13px;
+}

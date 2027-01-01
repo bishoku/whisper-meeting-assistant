@@ -1,3 +1,7 @@
+import { meetingDefault, type Language } from '../i18n';
+import { OutputLanguage, SpeechLanguage } from './OutputLanguage';
+import { msg } from '../i18n';
+import { AssistantSetup } from './Assistant';
 import {
   Mic,
   Monitor,
@@ -15,32 +19,38 @@ export function Setup({
   c,
   h,
   settings,
+  configure,
 }: {
   c: Config;
   h: ReturnType<typeof useMeetings>;
   settings: () => void;
+  configure: () => void;
 }) {
   const [title, set] = useState('');
+  const [override, change] = useState<Language>();
+  const speech = override ?? meetingDefault();
   const [audio, keep] = useState(false);
   const target = c.capturableApps.find(
     (a) => a.bundle_id === c.selectedAppBundleId,
   );
   const needsApp = c.audioSource !== 'mic';
   const ready =
-    c.isModelLoaded && (!needsApp || (c.allowed && target && !c.captureBusy));
+    (!h.assistant.plan.enabled || !!h.assistant.provider) &&
+    c.isModelLoaded &&
+    (!needsApp || (c.allowed && target && !c.captureBusy));
   return (
     <form
       className="setup"
       onSubmit={(e) => {
         e.preventDefault();
         if (ready && !h.locked)
-          void h.start(title, c.audioSource, target, audio);
+          void h.start(title, c.audioSource, target, audio, speech);
       }}
     >
       <div className="hero">
         <div>
-          <h1>Yeni toplantı</h1>
-          <p>Konuşmalar anında metne dönüşür.</p>
+          <h1>{msg('Yeni toplantı')}</h1>
+          <p>{msg('Konuşmalar anında metne dönüşür.')}</p>
         </div>
         <div className="wave" aria-hidden>
           {[
@@ -52,23 +62,26 @@ export function Setup({
         </div>
       </div>
       <fieldset disabled={h.locked}>
-        <label>
-          Toplantı adı <small>İsteğe bağlı</small>
-          <input
-            value={title}
-            onChange={(e) => set(e.target.value)}
-            placeholder="Örn. Haftalık ekip toplantısı"
-            maxLength={140}
-          />
-        </label>
+        <div className="meetingFields">
+          <label>
+            {msg('Toplantı adı')} <small>{msg('İsteğe bağlı')}</small>
+            <input
+              value={title}
+              onChange={(e) => set(e.target.value)}
+              placeholder={msg('Örn. Haftalık ekip toplantısı')}
+              maxLength={140}
+            />
+          </label>
+          <SpeechLanguage value={speech} change={change} />
+        </div>
         <section>
-          <b>Ses kaynağı</b>
+          <b>{msg('Ses kaynağı')}</b>
           <div className="tiles">
             {(
               [
-                ['both', MonitorSpeaker, 'Uygulama + mikrofon'],
-                ['sck', Monitor, 'Yalnızca uygulama'],
-                ['mic', Mic, 'Yalnızca mikrofon'],
+                ['both', MonitorSpeaker, msg('Uygulama + mikrofon')],
+                ['sck', Monitor, msg('Yalnızca uygulama')],
+                ['mic', Mic, msg('Yalnızca mikrofon')],
               ] as const
             ).map(([v, Icon, label]) => (
               <button
@@ -86,14 +99,14 @@ export function Setup({
             <>
               <div className="row target">
                 <select
-                  aria-label="Dinlenecek uygulama"
+                  aria-label={msg('Dinlenecek uygulama')}
                   value={target?.bundle_id || ''}
                   onChange={(e) => c.setSelectedAppBundleId(e.target.value)}
                 >
                   <option value="">
                     {c.selectedAppBundleId && !target
-                      ? 'Seçilen uygulama kapalı · Başka bir uygulama seç'
-                      : 'Dinlenecek uygulamayı seç'}
+                      ? msg('Seçilen uygulama kapalı · Başka bir uygulama seç')
+                      : msg('Dinlenecek uygulamayı seç')}
                   </option>
                   {c.capturableApps.map((a) => (
                     <option key={a.bundle_id} value={a.bundle_id}>
@@ -107,7 +120,7 @@ export function Setup({
                   onClick={c.refreshCapturableApps}
                 >
                   <RefreshCw />
-                  Yenile
+                  {msg('Yenile')}
                 </button>
               </div>
               <small className="hint">{c.captureMessage}</small>
@@ -117,38 +130,52 @@ export function Setup({
                     type="button"
                     onClick={c.requestScreenCapturePermission}
                   >
-                    macOS izni iste
+                    {msg('macOS izni iste')}
                   </button>
                   <button type="button" onClick={c.openCaptureSettings}>
-                    Sistem Ayarları
+                    {msg('Sistem Ayarları')}
                   </button>
                 </div>
               )}
               {target &&
                 /Safari|Chrome|Edge|Firefox|Arc|Brave/.test(target.name) && (
-                  <small>Tarayıcının tüm sekmelerinden ses alınabilir.</small>
+                  <small>
+                    {msg('Tarayıcının tüm sekmelerinden ses alınabilir.')}
+                  </small>
                 )}
             </>
           )}
         </section>
-        <button
-          type="button"
-          className="toggle"
-          role="switch"
-          aria-checked={audio}
-          onClick={() => keep(!audio)}
+        <div
+          className={
+            h.assistant.plan.enabled ? 'expandedOptions' : 'meetingOptions'
+          }
         >
-          <HardDrive size={20} />
-          <span>
-            Ses kaydını sakla
-            <small>
-              {audio
-                ? 'Metin ve ses bu Mac’te saklanır.'
-                : 'Yalnızca metin bu Mac’te saklanır.'}
-            </small>
-          </span>
-          <i />
-        </button>
+          <button
+            type="button"
+            className="toggle"
+            role="switch"
+            aria-checked={audio}
+            onClick={() => keep(!audio)}
+          >
+            <HardDrive size={20} />
+            <span>
+              {msg('Ses kaydını sakla')}
+              <small>
+                {audio
+                  ? msg('Metin ve ses bu Mac’te saklanır.')
+                  : msg('Yalnızca metin bu Mac’te saklanır.')}
+              </small>
+            </span>
+            <i />
+          </button>
+          <AssistantSetup
+            title={title}
+            a={h.assistant}
+            items={h.items}
+            configure={configure}
+          />
+        </div>
         {!c.isModelLoaded && (
           <button type="button" onClick={settings} disabled={c.isLoading}>
             {c.statusText}
@@ -156,12 +183,12 @@ export function Setup({
         )}
         <button className="primary start" disabled={!ready}>
           <AudioLines size={21} />
-          Toplantıyı başlat
+          {msg('Toplantıyı başlat')}
         </button>
       </fieldset>
       <div className="privacy">
         <ShieldCheck />
-        Yazıya dökme bu Mac’te çalışır.
+        {msg('Yazıya dökme bu Mac’te çalışır.')}
       </div>
     </form>
   );
@@ -171,12 +198,15 @@ export function Settings({ c, close }: { c: Config; close: () => void }) {
   const [enabled, toggle] = useState(c.diarizationEnabled);
   return (
     <>
-      <p>Türkçe · TinyASR</p>
+      <OutputLanguage target="speech" />
+      <small>
+        TinyASR · {msg('Konuşulan dili seç. Bu seçim arayüzü değiştirmez.')}
+      </small>
       <label>
-        Özel kelimeler
+        {msg('Özel kelimeler')}
         <textarea
           rows={4}
-          placeholder="İsimleri ve terimleri virgülle ayır"
+          placeholder={msg('İsimleri ve terimleri virgülle ayır')}
           value={terms}
           onChange={(e) => set(e.target.value)}
         />
@@ -188,7 +218,8 @@ export function Settings({ c, close }: { c: Config; close: () => void }) {
         onClick={() => toggle(!enabled)}
       >
         <span>
-          Konuşmacı ayrımı<small>Sortformer · En fazla 4 uzak konuşmacı</small>
+          {msg('Konuşmacı ayrımı')}
+          <small>{msg('Sortformer · En fazla 4 uzak konuşmacı')}</small>
         </span>
         <i />
       </button>
@@ -203,7 +234,7 @@ export function Settings({ c, close }: { c: Config; close: () => void }) {
           close();
         }}
       >
-        Kaydet ve uygula
+        {msg('Kaydet ve uygula')}
       </button>
     </>
   );

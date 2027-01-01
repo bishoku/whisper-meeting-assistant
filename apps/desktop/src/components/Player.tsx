@@ -1,3 +1,4 @@
+import { errorMessage, msg } from '../i18n';
 import {
   forwardRef,
   useEffect,
@@ -106,14 +107,14 @@ export const Player = forwardRef<PlayerHandle, Props>(function Player(
           void fill().catch((e) => {
             if (engine === audio.current) {
               pause();
-              report(String(e));
+              report(errorMessage(e));
             }
           });
       }, 80);
     } catch (e) {
       if (ctx && audio.current !== ctx) return;
       pause();
-      report(String(e));
+      report(errorMessage(e));
     }
   }
   useImperativeHandle(ref, () => ({
@@ -126,7 +127,7 @@ export const Player = forwardRef<PlayerHandle, Props>(function Player(
     <div className="player">
       <button
         className="primary"
-        aria-label={playing ? 'Duraklat' : 'Sesi oynat'}
+        aria-label={playing ? msg('Duraklat') : msg('Sesi oynat')}
         onClick={() =>
           playing ? pause() : void play(position >= duration ? 0 : position)
         }
@@ -134,12 +135,14 @@ export const Player = forwardRef<PlayerHandle, Props>(function Player(
         {playing ? <Pause /> : <Play />}
       </button>
       {error ? (
-        <span role="alert">Ses oynatılamadı. {error}</span>
+        <span role="alert">
+          {msg('Ses oynatılamadı.')} {error}
+        </span>
       ) : (
         <>
           <time>{time(position)}</time>
           <input
-            aria-label="Ses konumu"
+            aria-label={msg('Ses konumu')}
             type="range"
             min={0}
             max={duration}

@@ -1,3 +1,5 @@
+import { meetingDefault, type Language } from '../i18n';
+import { errorMessage, msg, locale } from '../i18n';
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { AudioSource, CapturableApp } from '../types';
@@ -6,7 +8,7 @@ export function useTauriWhisper() {
   const [allowed, setAllowed] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [isModelLoaded, setIsModelLoaded] = useState(false);
-  const [statusText, setStatusText] = useState('Modeller taranıyor...');
+  const [statusText, setStatusText] = useState(msg('Modeller taranıyor...'));
   // Settings & Model Config
   const [tinyTerms, setTinyTerms] = useState(
     localStorage.getItem('terms') || '',
@@ -29,7 +31,9 @@ export function useTauriWhisper() {
       if (capturePending.current) return;
       if (!isTauri()) {
         setCaptureMessage(
-          'Bu özellik yalnızca macOS masaüstü uygulamasında kullanılabilir.',
+          msg(
+            'Bu özellik yalnızca macOS masaüstü uygulamasında kullanılabilir.',
+          ),
         );
         return;
       }
@@ -37,16 +41,18 @@ export function useTauriWhisper() {
       setCaptureBusy(true);
       setCaptureMessage(
         action === 'settings'
-          ? 'Sistem Ayarları açılıyor…'
+          ? msg('Sistem Ayarları açılıyor…')
           : action === 'request'
-            ? 'macOS izni bekleniyor…'
-            : 'İzin ve uygulamalar kontrol ediliyor…',
+            ? msg('macOS izni bekleniyor…')
+            : msg('İzin ve uygulamalar kontrol ediliyor…'),
       );
       try {
         if (action === 'settings') {
           await invoke('open_capture_settings');
           setCaptureMessage(
-            'Whisper Meeting Assistant için izni açın. Gerekirse uygulamayı tamamen kapatıp yeniden açın.',
+            msg(
+              'Whisper Meeting Assistant için izni açın. Gerekirse uygulamayı tamamen kapatıp yeniden açın.',
+            ),
           );
           return;
         }
@@ -70,11 +76,12 @@ export function useTauriWhisper() {
               const visible = apps.filter((a) => ids.has(a.bundle_id));
               apps = visible.length ? visible : available;
             } else {
-              warning =
-                'ScreenCaptureKit boş liste döndürdü. Açık uygulamalar gösteriliyor.';
+              warning = msg(
+                'ScreenCaptureKit boş liste döndürdü. Açık uygulamalar gösteriliyor.',
+              );
             }
           } catch (err) {
-            warning = `Açık uygulamalar gösteriliyor. Yakalama listesi alınamadı. ${String(err)}`;
+            warning = `${msg('Açık uygulamalar gösteriliyor. Yakalama listesi alınamadı. ')}${errorMessage(err)}`;
           }
         }
         const unique = [
@@ -88,22 +95,26 @@ export function useTauriWhisper() {
         setAllowed(allowed);
         if (!allowed) {
           setCaptureMessage(
-            `Açık uygulamalar gösteriliyor. Bu kopyanın kayıt izni henüz doğrulanmadı. Sistem Ayarları’nda Whisper Meeting Assistant’ı etkinleştirin ve uygulamayı yeniden açın. · ${new Date().toLocaleTimeString('tr-TR')}`,
+            `${msg('Açık uygulamalar gösteriliyor. Bu kopyanın kayıt izni henüz doğrulanmadı. Sistem Ayarları’nda Whisper Meeting Assistant’ı etkinleştirin ve uygulamayı yeniden açın. · ')}${new Date().toLocaleTimeString(locale())}`,
           );
         } else if (warning) {
           setCaptureMessage(warning);
         } else
           setCaptureMessage(
             unique.length
-              ? `İzin açık · ${unique.length} uygulama bulundu · ${new Date().toLocaleTimeString('tr-TR')}`
-              : 'İzin açık. Dinlemek istediğiniz uygulamayı başlatıp Yenile’ye basın.',
+              ? `${msg('İzin açık · ')}${unique.length}${msg(' uygulama bulundu · ')}${new Date().toLocaleTimeString(locale())}`
+              : msg(
+                  'İzin açık. Dinlemek istediğiniz uygulamayı başlatıp Yenile’ye basın.',
+                ),
           );
       } catch (err) {
         if (action !== 'settings') {
           setCapturableApps([]);
           setAllowed(false);
         }
-        setCaptureMessage(`İşlem tamamlanamadı. ${String(err)}`);
+        setCaptureMessage(
+          `${msg('İşlem tamamlanamadı. ')}${errorMessage(err)}`,
+        );
       } finally {
         capturePending.current = false;
         setCaptureBusy(false);
@@ -124,17 +135,35 @@ export function useTauriWhisper() {
     [checkCapture],
   );
 
+  const loaded = useRef<Language>();
+  async function ensureLanguage(language: Language) {
+    if (loaded.current === language) return;
+    try {
+      await invoke('load_meeting_models', {
+        language,
+        terms: tinyTerms,
+        enabled: null,
+      });
+      loaded.current = language;
+    } catch (e) {
+      throw Error(msg('Toplantı dili değiştirilemedi. ') + errorMessage(e));
+    }
+  }
   const loadModels = useCallback(async (terms: string, enabled: boolean) => {
     setIsLoading(true);
-    setStatusText('Modeller hazırlanıyor…');
+    setStatusText(msg('Modeller hazırlanıyor…'));
     try {
-      await invoke('load_meeting_models', { terms, enabled });
+      const language = meetingDefault();
+      await invoke('load_meeting_models', { terms, enabled, language });
+      loaded.current = language;
       localStorage.setItem('terms', terms);
       localStorage.setItem('sortformer', enabled ? 'on' : 'off');
       setIsModelLoaded(true);
-      setStatusText('Model hazır');
+      setStatusText(msg('Model hazır'));
     } catch (err) {
-      setStatusText('Paket içindeki modeller yüklenemedi. ' + String(err));
+      setStatusText(
+        msg('Paket içindeki modeller yüklenemedi. ') + errorMessage(err),
+      );
       setIsModelLoaded(false);
     } finally {
       setIsLoading(false);
@@ -153,6 +182,7 @@ export function useTauriWhisper() {
     refreshCapturableApps,
     requestScreenCapturePermission,
     openCaptureSettings,
+    ensureLanguage,
     loadModels,
     isLoading,
     isModelLoaded,

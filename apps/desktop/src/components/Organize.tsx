@@ -1,3 +1,4 @@
+import { msg, locale } from '../i18n';
 import { useState } from 'react';
 import { Star, Tag, X, Plus } from 'lucide-react';
 import { Meeting } from '../types';
@@ -10,7 +11,9 @@ export function Favorite({
   m: Meeting;
   h: ReturnType<typeof useMeetings>;
 }) {
-  const title = m.data.favorite ? 'Favorilerden çıkar' : 'Favorilere ekle';
+  const title = m.data.favorite
+    ? msg('Favorilerden çıkar')
+    : msg('Favorilere ekle');
   return (
     <button
       className="star"
@@ -30,7 +33,7 @@ export function tagsOf(items: Meeting[]) {
   const unique = new Map<string, string>();
   for (const m of items)
     for (const t of m.data.tags || []) unique.set(keyOf(t), t);
-  return [...unique.values()].sort((a, b) => a.localeCompare(b, 'tr'));
+  return [...unique.values()].sort((a, b) => a.localeCompare(b, locale()));
 }
 export function Tags({
   m,
@@ -60,7 +63,7 @@ export function Tags({
         <button
           key={t}
           disabled={h.locked}
-          title={t + ' etiketini kaldır'}
+          title={t + msg(' etiketini kaldır')}
           onClick={() => h.edit({ tags: tags.filter((tag) => tag !== t) })}
         >
           {t}
@@ -74,7 +77,7 @@ export function Tags({
           onClick={() => toggle(true)}
         >
           <Tag size={14} />
-          Etiket ekle
+          {msg('Etiket ekle')}
         </button>
       ) : (
         <form
@@ -87,17 +90,21 @@ export function Tags({
             autoFocus
             maxLength={64}
             value={value}
-            placeholder="Etiket adı"
-            aria-label="Etiket adı"
+            placeholder={msg('Etiket adı')}
+            aria-label={msg('Etiket adı')}
             onChange={(e) => set(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === 'Escape') toggle(false);
             }}
           />
-          <button disabled={h.locked || !value.trim()} title="Ekle">
+          <button disabled={h.locked || !value.trim()} title={msg('Ekle')}>
             <Plus />
           </button>
-          <button type="button" title="Vazgeç" onClick={() => toggle(false)}>
+          <button
+            type="button"
+            title={msg('Vazgeç')}
+            onClick={() => toggle(false)}
+          >
             <X />
           </button>
           {known

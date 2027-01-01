@@ -1,0 +1,335 @@
+[
+  {
+    "name": "semantic_search",
+    "description": "Find passages by meaning across Turkish and English.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "type": "string",
+          "description": "Short search terms. Rephrase or translate if needed."
+        },
+        "meeting": {
+          "type": "string",
+          "description": "Meeting UUID from an earlier result"
+        },
+        "from": {
+          "type": "string",
+          "description": "First UTC date YYYY-MM-DD"
+        },
+        "to": {
+          "type": "string",
+          "description": "Last UTC date YYYY-MM-DD"
+        },
+        "speaker": {
+          "type": "string",
+          "description": "Speaker name or ID"
+        },
+        "tag": {
+          "type": "string",
+          "description": "Exact meeting tag"
+        },
+        "limit": {
+          "type": "integer",
+          "description": "Maximum results (1-30)"
+        }
+      },
+      "required": [
+        "query"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "keyword_search",
+    "description": "Find exact phrases, names or codes.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "type": "string",
+          "description": "Short search terms. Rephrase or translate if needed."
+        },
+        "meeting": {
+          "type": "string",
+          "description": "Meeting UUID from an earlier result"
+        },
+        "from": {
+          "type": "string",
+          "description": "First UTC date YYYY-MM-DD"
+        },
+        "to": {
+          "type": "string",
+          "description": "Last UTC date YYYY-MM-DD"
+        },
+        "speaker": {
+          "type": "string",
+          "description": "Speaker name or ID"
+        },
+        "tag": {
+          "type": "string",
+          "description": "Exact meeting tag"
+        },
+        "limit": {
+          "type": "integer",
+          "description": "Maximum results (1-30)"
+        }
+      },
+      "required": [
+        "query"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "list_meetings",
+    "description": "List titles, dates, tags and IDs, newest first.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "meeting": {
+          "type": "string",
+          "description": "Meeting UUID from an earlier result"
+        },
+        "from": {
+          "type": "string",
+          "description": "First UTC date YYYY-MM-DD"
+        },
+        "to": {
+          "type": "string",
+          "description": "Last UTC date YYYY-MM-DD"
+        },
+        "speaker": {
+          "type": "string",
+          "description": "Speaker name or ID"
+        },
+        "tag": {
+          "type": "string",
+          "description": "Exact meeting tag"
+        },
+        "limit": {
+          "type": "integer",
+          "description": "Maximum results (1-30)"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "get_meeting_stats",
+    "description": "Read duration and counts.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "meeting": {
+          "type": "string",
+          "description": "Meeting UUID from an earlier result"
+        },
+        "limit": {
+          "type": "integer",
+          "description": "Maximum results (1-30)"
+        }
+      },
+      "required": [
+        "meeting"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "list_speakers",
+    "description": "Get speakers with segment counts.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "meeting": {
+          "type": "string",
+          "description": "Meeting UUID from an earlier result"
+        },
+        "limit": {
+          "type": "integer",
+          "description": "Maximum results (1-30)"
+        }
+      },
+      "required": [
+        "meeting"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "get_meeting_snapshot",
+    "description": "Read the saved assistant analysis if available.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "meeting": {
+          "type": "string",
+          "description": "Meeting UUID from an earlier result"
+        },
+        "limit": {
+          "type": "integer",
+          "description": "Maximum results (1-30)"
+        }
+      },
+      "required": [
+        "meeting"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "get_meeting_notes",
+    "description": "Read saved minutes if available.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "meeting": {
+          "type": "string",
+          "description": "Meeting UUID from an earlier result"
+        },
+        "limit": {
+          "type": "integer",
+          "description": "Maximum results (1-30)"
+        }
+      },
+      "required": [
+        "meeting"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "get_transcript_context",
+    "description": "Inspect nearby lines to verify a statement.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "meeting": {
+          "type": "string",
+          "description": "Meeting UUID from an earlier result"
+        },
+        "index": {
+          "type": "integer",
+          "description": "Zero-based segment index"
+        },
+        "limit": {
+          "type": "integer",
+          "description": "Maximum results (1-30)"
+        }
+      },
+      "required": [
+        "meeting",
+        "index"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "get_time_range",
+    "description": "Read a time interval.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "meeting": {
+          "type": "string",
+          "description": "Meeting UUID from an earlier result"
+        },
+        "start_ms": {
+          "type": "integer",
+          "description": "Start in milliseconds"
+        },
+        "end_ms": {
+          "type": "integer",
+          "description": "End in milliseconds"
+        },
+        "speaker": {
+          "type": "string",
+          "description": "Speaker name or ID"
+        },
+        "limit": {
+          "type": "integer",
+          "description": "Maximum results (1-30)"
+        }
+      },
+      "required": [
+        "meeting",
+        "start_ms",
+        "end_ms"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "get_speaker_segments",
+    "description": "Read lines for a speaker.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "meeting": {
+          "type": "string",
+          "description": "Meeting UUID from an earlier result"
+        },
+        "speaker": {
+          "type": "string",
+          "description": "Speaker name or ID"
+        },
+        "start_ms": {
+          "type": "integer",
+          "description": "Start in milliseconds"
+        },
+        "end_ms": {
+          "type": "integer",
+          "description": "End in milliseconds"
+        },
+        "limit": {
+          "type": "integer",
+          "description": "Maximum results (1-30)"
+        }
+      },
+      "required": [
+        "meeting",
+        "speaker"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "get_related_meetings",
+    "description": "Find distinct meetings for a topic.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "type": "string",
+          "description": "Short search terms. Rephrase or translate if needed."
+        },
+        "exclude": {
+          "type": "string",
+          "description": "Meeting UUID to omit"
+        },
+        "from": {
+          "type": "string",
+          "description": "First UTC date YYYY-MM-DD"
+        },
+        "to": {
+          "type": "string",
+          "description": "Last UTC date YYYY-MM-DD"
+        },
+        "tag": {
+          "type": "string",
+          "description": "Exact meeting tag"
+        },
+        "limit": {
+          "type": "integer",
+          "description": "Maximum results (1-30)"
+        }
+      },
+      "required": [
+        "query"
+      ],
+      "additionalProperties": false
+    }
+  }
+]
