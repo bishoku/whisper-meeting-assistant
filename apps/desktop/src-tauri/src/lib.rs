@@ -1,3 +1,5 @@
+#[cfg(target_os = "macos")]
+mod nemotron;
 mod meetings;
 use meetings::notes::engine;
 use meetings::{notes,voice,memory};
@@ -5,7 +7,7 @@ mod tiny;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-use tauri::{command, AppHandle, Manager};
+use tauri::{command, AppHandle, Manager, Emitter};
 use tauri_plugin_whisper_core::{WhisperPluginState, state::AudioMessage};
 
 /// Shared shutdown flag — the cpal::Stream itself is !Send so it
@@ -87,7 +89,8 @@ fn run_capture(app: AppHandle, running: Arc<AtomicBool>, ready: &std::sync::mpsc
                     });
                 }
             },
-            |err| {
+            move |err| {
+                let _ = app.emit("capture-failed", "Mic");
                 log::error!("cpal stream error: {err}");
             },
             None,
@@ -151,6 +154,14 @@ async fn open_capture_settings() -> Result<(), String> {
     Err("Sistem Ayarları açılamadı. Gizlilik ve Güvenlik → Ekran ve Sistem Sesi Kaydı bölümünü açın.".into())
 }
 
+#[derive(Default)]
+struct ExitGuard(AtomicBool);
+
+#[command]
+fn protect_session(state: tauri::State<ExitGuard>, active: bool) {
+    state.0.store(active, Ordering::SeqCst);
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -160,10 +171,29 @@ pub fn run() {
             app.manage(meetings::Archive::open(&app.path().app_data_dir()?).map_err(std::io::Error::other)?);
             Ok(())
         })
+        .manage(meetings::import::Imports::default())
+        .manage(ExitGuard::default())
+        .on_window_event(|window,event| {
+            if let tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop {paths,..})=event { meetings::import::dropped(window,paths); }
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                if window.state::<ExitGuard>().0.load(Ordering::SeqCst) {
+                    api.prevent_close();
+                    let _ = window.emit("close-blocked", ());
+                }
+            }
+        })
         .manage(AudioCaptureState::default())
-        .invoke_handler(tauri::generate_handler![memory::memory_sync,memory::memory_query,memory::memory_history,voice::voice_session,voice::voice_request,engine::llm_run,engine::llm_cancel,engine::llm_probe, meetings::meeting_chat, meetings::save_chat_turn, meetings::delete_chat,  meetings::save_snapshot, notes::note_settings, notes::list_note_models, notes::test_note_provider, notes::save_note_prompt, notes::save_note_provider, notes::delete_note_provider,  meetings::audio_chunk, meetings::create_meeting, meetings::save_meeting, meetings::list_meetings, meetings::delete_meeting, start_capture, stop_capture, running_audio_apps, open_capture_settings, tiny::load_meeting_models])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .invoke_handler(tauri::generate_handler![meetings::import::choose_audio, meetings::import::import_audio, meetings::import::cancel_audio_import, meetings::backup::meeting_backup,protect_session, memory::memory_sync,memory::memory_query,memory::memory_history,voice::voice_session,voice::voice_request,engine::llm_run,engine::llm_cancel,engine::llm_probe, meetings::meeting_chat, meetings::save_chat_turn, meetings::delete_chat,  meetings::save_snapshot, notes::note_settings, notes::list_note_models, notes::test_note_provider, notes::save_note_prompt, notes::save_note_provider, notes::delete_note_provider,  meetings::audio_chunk, meetings::create_meeting, meetings::save_meeting, meetings::list_meetings, meetings::delete_meeting, start_capture, stop_capture, running_audio_apps, open_capture_settings, tiny::load_meeting_models])
+        .build(tauri::generate_context!())
+        .expect("error while running tauri application")
+        .run(|app,event| {
+            if let tauri::RunEvent::ExitRequested { api, .. } = event {
+                if app.state::<ExitGuard>().0.load(Ordering::SeqCst) {
+                    api.prevent_exit();
+                    let _ = app.emit("close-blocked", ());
+                }
+            }
+        });
 }
 
 // Carry fractional position across callbacks, including 44.1 kHz input.

@@ -18,7 +18,10 @@ struct Live {
     clips: HashMap<String, Clips>,
 }
 fn slot(s: &str) -> bool {
-    matches!(s, "speaker_0" | "speaker_1" | "speaker_2" | "speaker_3")
+    matches!(
+        s.strip_prefix("speaker_").map(str::as_bytes),
+        Some([b'0'..=b'7'])
+    )
 }
 // Trim speaker boundaries and keep at most four seconds from the center.
 fn window(len: usize) -> Option<std::ops::Range<usize>> {
@@ -252,7 +255,12 @@ fn run(app: tauri::AppHandle, request: Request) -> Result<Value> {
                     .resource_dir()
                     .map_err(error)?
                     .join("resources/wespeaker/voxceleb_resnet34.onnx");
-                *model = Some(Model::load(&path)?)
+                let cache = app
+                    .path()
+                    .app_cache_dir()
+                    .ok()
+                    .map(|dir| dir.join("wespeaker-9fea6516-nn"));
+                *model = Some(Model::load(&path, cache.as_deref())?)
             }
             let v = model.as_mut().unwrap().fingerprint(&clips)?;
             if let Request::Enroll { name, profile, .. } = &request {
@@ -295,6 +303,21 @@ pub async fn voice_request(app: tauri::AppHandle, request: Request) -> Result<Va
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn accepts_eight_remote_slots_only() {
+        for n in 0..8 {
+            assert!(slot(&format!("speaker_{n}")));
+        }
+        for other in [
+            "speaker_8",
+            "speaker_10",
+            "speaker_unknown",
+            "Sen",
+            "speaker_",
+        ] {
+            assert!(!slot(other));
+        }
+    }
     #[test]
     fn capture_is_opt_in_bounded_and_remote_only() {
         let mut state = Live::default();
@@ -375,15 +398,21 @@ mod tests {
     fn packaged_model() {
         let path = std::path::PathBuf::from(std::env::var("PACKAGED_RESOURCES").unwrap())
             .join("wespeaker/voxceleb_resnet34.onnx");
-        let mut model = Model::load(&path).unwrap();
+        let dir = std::env::temp_dir().join(Uuid::new_v4().to_string());
+        let mut model = Model::load(&path, Some(&dir)).unwrap();
         assert!(model.fingerprint(&[]).is_err());
         let clip: Arc<[f32]> = Arc::from(
             (0..48000)
                 .map(|i| (i as f32 * 0.2).sin())
                 .collect::<Vec<_>>(),
         );
-        let v = model.fingerprint(&vec![clip; 3]).unwrap();
+        let clips = vec![clip; 3];
+        let v = model.fingerprint(&clips).unwrap();
         assert_eq!(v.len(), 256);
+        let mut cpu = Model::load(&path, None).unwrap();
+        let reference = cpu.fingerprint(&clips).unwrap();
+        assert!(similarity(&v, &reference) > 0.99);
+        let _ = std::fs::remove_dir_all(dir);
         assert!((similarity(&v, &v) - 1.).abs() < 0.001);
     }
 }

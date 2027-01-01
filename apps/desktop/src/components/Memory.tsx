@@ -1,3 +1,4 @@
+import { ChatComposer, useChatScroll } from './ChatComposer';
 import { toolMarkup, toolFailure } from '../services/toolReply';
 import { useState, useEffect, useRef } from 'react';
 import { invoke } from '@tauri-apps/api/core';
@@ -9,7 +10,6 @@ import {
   ChevronDown,
   Trash2,
   RotateCcw,
-  Send,
   Database,
   MessagesSquare,
   ArrowUpRight,
@@ -129,7 +129,7 @@ type Props = {
   h: Archive;
   memory: ReturnType<typeof useMemory>;
   context?: Meeting;
-  open: (hit: Hit) => void;
+  open: (hit: Hit) => boolean;
   configure: () => void;
 };
 export function Memory({ h, memory, context, open, configure }: Props) {
@@ -172,7 +172,7 @@ export function Memory({ h, memory, context, open, configure }: Props) {
   const [streaming, stream] = useState('');
   const [log, progress] = useState<string[]>([]);
   const controller = useRef<AbortController | null>(null);
-  const feed = useRef<HTMLDivElement>(null);
+
   const [confirm, ask] = useState('');
   const [preview, inspect] = useState<Hit>();
   const allowed = h.items
@@ -209,13 +209,6 @@ export function Memory({ h, memory, context, open, configure }: Props) {
   useEffect(() => {
     dismiss();
   }, [chat, destination]);
-  useEffect(() => {
-    const box = input.current;
-    if (box) {
-      box.style.height = 'auto';
-      box.style.height = box.scrollHeight + 'px';
-    }
-  }, [question, chat, busy, memory.paused]);
   useEffect(
     () => () => {
       controller.current?.abort();
@@ -239,11 +232,13 @@ export function Memory({ h, memory, context, open, configure }: Props) {
   }, [scope]);
   useEffect(() => {
     permit('');
-  }, [key, p?.base]);
-  useEffect(() => {
-    if (feed.current && chat)
-      feed.current.scrollTop = feed.current.scrollHeight;
-  }, [turns, log, chat, streaming]);
+  }, [destination]);
+  const scroll = useChatScroll(
+    chat,
+    scope,
+    streaming,
+    turns.length + log.length,
+  );
   useEffect(() => {
     show([]);
     report('');
@@ -278,7 +273,13 @@ export function Memory({ h, memory, context, open, configure }: Props) {
     };
   }, [chat, q, key, from, to, speaker, tag, memory.status]);
   async function run(approved = false) {
-    if (!canAsk || !p || controller.current) return;
+    if (
+      !canAsk ||
+      !p ||
+      controller.current ||
+      (context && context.id !== h.current?.id)
+    )
+      return;
     if (!ok && !approved) {
       dismiss();
       setSharing(true);
@@ -344,7 +345,13 @@ export function Memory({ h, memory, context, open, configure }: Props) {
   }
   const source = (s: Hit) => {
     if (h.live) inspect(s);
-    else open(s);
+    else if (!open(s))
+      report(
+        tr(
+          'Kaynak bulunamadı. Aramayı yenile.',
+          'Source unavailable. Try searching again.',
+        ),
+      );
   };
   const title = (s: Hit) =>
     s.title +
@@ -371,7 +378,7 @@ export function Memory({ h, memory, context, open, configure }: Props) {
             onClick={() => switchTab(false)}
           >
             <Search />
-            {tr('Anlamsal arama', 'Semantic search')}
+            {tr('Konuyla ara', 'Search by topic')}
           </button>
         )}
         <button aria-pressed={chat} onClick={() => switchTab(true)}>
@@ -494,28 +501,40 @@ export function Memory({ h, memory, context, open, configure }: Props) {
               )}
             />
             <div className="memoryFilters">
-              <input
-                type="date"
-                aria-label={tr('Başlangıç', 'From')}
-                value={from}
-                onChange={(e) => start(e.target.value)}
-              />
-              <input
-                type="date"
-                aria-label={tr('Bitiş', 'To')}
-                value={to}
-                onChange={(e) => end(e.target.value)}
-              />
-              <input
-                placeholder={tr('Konuşmacı', 'Speaker')}
-                value={speaker}
-                onChange={(e) => name(e.target.value)}
-              />
-              <input
-                placeholder={tr('Etiket', 'Tag')}
-                value={tag}
-                onChange={(e) => label(e.target.value)}
-              />
+              <label>
+                {tr('Başlangıç', 'From')}
+                <input
+                  type="date"
+                  aria-label={tr('Başlangıç', 'From')}
+                  value={from}
+                  onChange={(e) => start(e.target.value)}
+                />
+              </label>
+              <label>
+                {tr('Bitiş', 'To')}
+                <input
+                  type="date"
+                  aria-label={tr('Bitiş', 'To')}
+                  value={to}
+                  onChange={(e) => end(e.target.value)}
+                />
+              </label>
+              <label>
+                {tr('Konuşmacı', 'Speaker')}
+                <input
+                  placeholder={tr('Tümü', 'All')}
+                  value={speaker}
+                  onChange={(e) => name(e.target.value)}
+                />
+              </label>
+              <label>
+                {tr('Etiket', 'Tag')}
+                <input
+                  placeholder={tr('Tümü', 'All')}
+                  value={tag}
+                  onChange={(e) => label(e.target.value)}
+                />
+              </label>
             </div>
             <div className="memoryFeed">
               {!q.trim() ? (
@@ -622,7 +641,7 @@ export function Memory({ h, memory, context, open, configure }: Props) {
                 </label>
               )}
             </div>
-            {context && !h.live && (
+            {context && !h.live && context.id === h.current?.id && (
               <details className="memoryLinks">
                 <summary>
                   {tr('İlişkili toplantıları düzenle', 'Edit linked meetings')}{' '}
@@ -660,7 +679,7 @@ export function Memory({ h, memory, context, open, configure }: Props) {
               </details>
             )}
             <div
-              ref={feed}
+              {...scroll.feed}
               className="memoryFeed memoryChat"
               aria-live="polite"
             >
@@ -822,64 +841,41 @@ export function Memory({ h, memory, context, open, configure }: Props) {
                 </button>
               </div>
             )}
-            <form
-              className="memoryComposer"
-              onSubmit={(e) => {
-                e.preventDefault();
-                void run();
+            {scroll.resume}
+            <ChatComposer
+              input={input}
+              question={question}
+              scope={[
+                context ? tr('Bu toplantı', 'This meeting') : '',
+                related
+                  ? tr('İlişkili toplantılar', 'Related meetings')
+                  : tr('Tüm arşiv', 'Entire archive'),
+                meetingCount,
+                p.name,
+              ]
+                .filter(Boolean)
+                .join(' · ')}
+              placeholder={
+                context
+                  ? tr(
+                      'Bu konuyu daha önce görüştük mü?',
+                      'Have we discussed this before?',
+                    )
+                  : tr(
+                      'Hangi toplantıda ne karar aldık?',
+                      'What did we decide and when?',
+                    )
+              }
+              limit={2400}
+              disabled={busy}
+              blocked={!canAsk || sharing}
+              set={(value) => {
+                setSharing(false);
+                type(value);
               }}
-            >
-              <textarea
-                ref={input}
-                rows={1}
-                aria-label={tr('Sorun', 'Your question')}
-                onKeyDown={(e) => {
-                  if (
-                    e.key === 'Enter' &&
-                    !e.shiftKey &&
-                    !e.nativeEvent.isComposing
-                  ) {
-                    e.preventDefault();
-                    if (!sharing) void run();
-                  }
-                }}
-                maxLength={2400}
-                disabled={busy}
-                value={question}
-                onChange={(e) => {
-                  setSharing(false);
-                  type(e.target.value);
-                }}
-                placeholder={
-                  context
-                    ? tr(
-                        'Bu konuyu daha önce görüştük mü?',
-                        'Have we discussed this before?',
-                      )
-                    : tr(
-                        'Hangi toplantıda ne karar aldık?',
-                        'What did we decide and when?',
-                      )
-                }
-              />
-              {busy ? (
-                <button
-                  type="button"
-                  onClick={() => controller.current?.abort()}
-                >
-                  {tr('Durdur', 'Stop')}
-                </button>
-              ) : (
-                <button
-                  type="submit"
-                  className="primary"
-                  disabled={!canAsk || sharing}
-                >
-                  <Send />
-                  {tr('Sor', 'Ask')}
-                </button>
-              )}
-            </form>
+              send={() => void run()}
+              stop={busy ? () => controller.current?.abort() : undefined}
+            />
             <div className="memoryHint">
               <span>
                 <ShieldCheck />

@@ -3,7 +3,7 @@
 <p align="center">
   <strong>Private, 100% Offline AI Meeting Transcription & Speaker Diarization for macOS</strong>
   <br />
-  <em>Powered by TinyASR, Sortformer Diarization, and Tauri v2</em>
+  <em>Powered by TinyASR, Nemotron 3 Diarization, and Tauri v2</em>
 </p>
 
 <p align="center">
@@ -39,7 +39,13 @@
 
 Use the arm64 DMG for Apple Silicon running macOS 15 or later. Drag Whisper Meeting Assistant to Applications, open it and select an audio source. Allow microphone access for your voice, Screen & System Audio Recording for app audio, or both for a combined meeting. If macOS asks you to reopen the app, do so. Select the target app before starting an app recording.
 
-The app includes Turkish and English TinyASR models, internal VAD and Sortformer. Transcription requires no separate model download, login, API key or developer tools.
+The app includes Turkish and English TinyASR models, internal VAD and Nemotron 3. Transcription requires no separate model download, login, API key or developer tools.
+
+### Import an audio recording
+
+In **New meeting**, select **Import audio** or drop one mono or stereo WAV, M4A or MP3 file on the setup screen. Review the title, local date and time, and spoken language, then select **Create meeting**. macOS decodes supported files locally. Transcription does not require microphone or screen recording permission, an LLM, or a separate converter. Stereo recordings are mixed down before speaker identification.
+
+**Keep an audio copy** stores a separate 16 kHz mono WAV for playback and later transcription (about 115 MB per hour). Otherwise only the transcript and meeting metadata are saved. Deleting the imported entry or its audio leaves the original file untouched. The import reads the decoded samples into memory, roughly 230 MB per hour in addition to the models. Cancellation takes effect at a processing boundary.
 
 ### Language settings
 
@@ -106,7 +112,7 @@ The build downloads the pinned [quantized multilingual MiniLM and tokenizer](app
 
 - 🔒 **Offline transcription.** Audio processing and speaker separation run locally. Optional notes, live assistance and chat send text to the selected LLM.
 - ⚡ **Bundled Turkish and English speech recognition** with TinyASR for live and recorded audio.
-- 👥 **Smart Speaker Diarization:** NVIDIA Streaming Sortformer 4spk v2.1 separates up to four speakers in the system audio. Names and merges are local to each meeting.
+- 👥 **Smart Speaker Diarization:** NVIDIA Nemotron 3 separates up to eight speakers in system audio. Your microphone has its own label. Names and merges are local to each meeting.
 - 🔇 **Built-in speech detection.** TinyASR uses its bundled Silero VAD for both live and recorded audio. The desktop app passes audio directly to TinyASR without an additional volume gate.
 - 🖥️ **System Audio Capture (macOS ScreenCaptureKit):** Record and transcribe remote participants from Zoom, Google Meet, Microsoft Teams, and Slack Huddles with zero virtual audio cables.
 - 🎙️ **Live transcription with optional audio.** Choose an app, the microphone, or both. Start once with an optional title. Audio retention defaults to off. Enable it to keep a local 16 kHz WAV alongside live text and reprocess it later.
@@ -233,9 +239,9 @@ npm run dev
 
 ### TinyASR in the desktop app
 
-The desktop app uses the selected bundled Turkish or English TinyASR model. Sortformer is bundled and enabled by default. Both models load directly from the application resources. TinyASR streams provisional words using independent microphone and system audio sessions, finalizes them at pauses and accepts an optional comma-separated list of names and terms. Saving settings reloads the models and keeps the terms locally for the next session. The first pass uses greedy decoding. The full-context pass uses beam search.
+The desktop app uses the selected bundled Turkish or English TinyASR model. Nemotron 3 is bundled and enabled by default. Both models load directly from the application resources. TinyASR streams provisional words using independent microphone and system audio sessions, finalizes them at pauses and accepts an optional comma-separated list of names and terms. Saving settings reloads the models and keeps the terms locally for the next session. The first pass uses greedy decoding. The full-context pass uses beam search.
 
-Tauri dev and build run `npm run prepare:models` in `apps/desktop`. The first run downloads the pinned Turkish/Azeri and English/Russian/Ukrainian language packs and internal Silero VAD from [Telegram](https://huggingface.co/TelegramMessenger/TinyASR) using curl, verifies SHA-256 and caches both under `src-tauri/resources/tinyasr`. These files are bundled in the app and ignored by Git. The desktop integration selects Turkish or English. The same build step prepares the two Sortformer graphs in `src-tauri/resources/sortformer`. The standalone plugin and React SDK retain their existing backend selection.
+Tauri dev and build run `npm run prepare:models` in `apps/desktop`. The first run downloads the pinned Turkish/Azeri and English/Russian/Ukrainian language packs and internal Silero VAD from [Telegram](https://huggingface.co/TelegramMessenger/TinyASR) using curl, verifies SHA-256 and caches both under `src-tauri/resources/tinyasr`. These files are bundled in the app and ignored by Git. The desktop integration selects Turkish or English. The same build step prepares the Fast32 Core ML model and silence embedding in `src-tauri/resources/nemotron`. The standalone plugin and React SDK retain their existing backend selection.
 
 To test a local speech sample, run from the repository root with a 16 kHz mono signed 16-bit PCM WAV. Optionally set `ASR_TEST_TERMS` for terminology bias. The test prints recognized text.
 
@@ -252,7 +258,7 @@ New dual-source recordings use 16 kHz stereo PCM. The left track is the micropho
 
 ### Publishing a macOS release
 
-The macOS job in [release.yml](.github/workflows/release.yml) builds an arm64 app on an Apple Silicon runner, checks all eight packaged model files and loads TinyASR, Sortformer, WeSpeaker and MiniLM from the bundle before signing. Commit the desktop sources, model preparation scripts, vendored TinyASR sources and model notices. Keep the model binaries out of Git.
+The macOS job in [release.yml](.github/workflows/release.yml) builds an arm64 app on an Apple Silicon runner, verifies the packaged model files and loads TinyASR, Nemotron 3, WeSpeaker and MiniLM from the bundle before signing. Commit the desktop sources, model preparation scripts, vendored TinyASR sources and model notices. Keep the model binaries out of Git.
 
 Set these GitHub Actions secrets in the release repository. Do not commit signing material.
 
@@ -284,7 +290,9 @@ The desktop app includes the [TinyASR runtime](vendor/tinyasr/LICENSE) and langu
 
 ### Speaker separation
 
-The desktop build packages the [two ONNX graphs](https://huggingface.co/ardaminsin/diar_streaming_sortformer_4spk-v2.1-onnx/tree/a274d1d4033c58f9ba508a4189ecc79995a8d55d) of [NVIDIA Streaming Sortformer](https://huggingface.co/nvidia/diar_streaming_sortformer_4spk-v2.1). The graphs total about 492 MB and are verified with SHA-256. Their [license](apps/desktop/src-tauri/resources/sortformer/LICENSE) and [NOTICE](apps/desktop/src-tauri/resources/sortformer/NOTICE) ship in the app. Inference runs locally on CPU. The app assigns one dominant speaker per 80 ms frame. The microphone in dual-source recordings is labeled separately. Live audio uses a bounded history and each offline file starts with empty state. Speaker slots reset per meeting. Optional voice profiles are stored separately.
+The macOS app bundles [Nemotron 3 Diarization](https://huggingface.co/nvidia/Nemotron-3-Diarization) using the [Fast32 FP16 v2 Core ML conversion](https://huggingface.co/FluidInference/nemotron-3-diarization-coreml/tree/25a90f97f254428d4b30374b76af9c74fdee8327) and a local subset of FluidAudio. See the [model license](apps/desktop/src-tauri/resources/nemotron/LICENSE) and [notice](apps/desktop/src-tauri/resources/nemotron/NOTICE). Core ML selects the compute device. The app assigns one dominant speaker per 10 ms frame. Provisional text stays visible while speaker labels catch up. Stopping a recording flushes the remaining frames. Each meeting starts with fresh speaker slots.
+
+WeSpeaker uses ONNX Runtime with Core ML on macOS (CPU and GPU), caches the compiled model locally and falls back to CPU if initialization or inference fails. TinyASR and MiniLM run on CPU. The standalone Rust plugin retains Sortformer support.
 
 
 ### Voice recognition model

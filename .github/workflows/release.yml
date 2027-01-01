@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag (e.g. v0.4.0)'
+        description: 'Release tag (e.g. v0.5.0)'
         required: true
-        default: 'v0.4.0'
+        default: 'v0.5.0'
       publish_sdks:
         description: 'Also publish the Rust and React SDKs to their registries'
         type: boolean
@@ -79,6 +79,7 @@ jobs:
           (cd apps/desktop && npx --yes @tauri-apps/cli@2.11.4 build --ci --features full --bundles app)
           export PACKAGED_RESOURCES="$PWD/target/release/bundle/macos/Whisper Meeting Assistant.app/Contents/Resources/resources"
           node apps/desktop/scripts/prepare-models.mjs --verify "$PACKAGED_RESOURCES"
+          cargo test --release -p whisper-meeting-assistant --lib nemotron::tests::packaged_stream -- --ignored --exact
           cargo test --release -p whisper-meeting-assistant --lib tiny::tests::offline_first_launch -- --ignored --exact
           cargo test --release -p whisper-meeting-assistant --lib meetings::voice::tests::packaged_model -- --ignored --exact
           cargo test --release -p whisper-meeting-assistant --lib meetings::memory::tests::archive_memory -- --ignored --exact
@@ -103,17 +104,20 @@ jobs:
           fail_on_unmatched_files: true
           body: |
             ## What's new
-            - Choose Turkish or English separately for the interface, transcription and assistant output.
-            - Follow decisions, tasks and open questions during a meeting with the optional live assistant. Save the final analysis and link it to later meetings.
-            - Ask questions about saved meetings, review timestamped sources or search your archive locally by meaning.
-            - Confirm speaker matches and merge their speaking time. Delete audio without losing the transcript or notes.
-            - Use OpenAI-compatible providers with the Rust integration, adaptive live response budgets and customizable prompts.
+            - Import WAV, M4A and MP3 recordings locally. Keep an optional audio copy for playback and retranscription.
+            - Separate up to eight remote speakers with Nemotron 3 and review speaking time by participant.
+            - Bookmark moments, search the transcript, review suggested titles and preview Markdown notes.
+            - Recover interrupted meetings, see audio source warnings and protect recordings and drafts when quitting.
+            - Tag meetings and remove audio in bulk. Create local backups and restore missing meetings.
+            - Choose light, dark or system appearance and explore the redesigned meeting and assistant views.
+
+            Local backups are unencrypted and may retain deleted recordings. They exclude API keys, voice profiles and archive-wide chats.
 
             **Before upgrading from v0.1.0**, export any transcripts you want to keep. The new SQLite archive starts empty and clears the legacy transcript list. Existing WAV files are not imported.
 
             macOS 15+ · Apple Silicon. Open the DMG, drag the app to Applications, then launch it.
             Allow microphone access for your voice and Screen & System Audio Recording for app audio.
-            TinyASR, Sortformer, WeSpeaker and the semantic search model are included. Transcription, speaker matching and semantic search run locally. Optional AI notes, live analysis and chat send meeting content to your selected provider.
+            TinyASR, Nemotron 3 (up to eight remote speakers), WeSpeaker and the semantic search model are included. Transcription, speaker matching and semantic search run locally. Optional AI notes, live analysis and chat send meeting content to your selected provider.
           files: |
             release-artifacts/Whisper-Meeting-Assistant-arm64.dmg
             release-artifacts/Whisper-Meeting-Assistant.app.tar.gz

@@ -9,7 +9,7 @@ use tauri_plugin_whisper_core::{
 use tauri_plugin_whisper_core::{LiveDecoder, LiveModel, StreamEvent};
 
 #[derive(Clone, Default)]
-struct TinyBackend {
+pub(crate) struct TinyBackend {
     models: Option<Arc<tinyasr::Models>>,
     terms: Vec<String>,
     english: bool,
@@ -179,7 +179,7 @@ impl LiveDecoder for TinyLive<'_> {
     }
 }
 
-fn bundled_models(
+pub(crate) fn bundled_models(
     dir: &Path,
     terms: &str,
     enabled: Option<bool>,
@@ -188,7 +188,6 @@ fn bundled_models(
     TinyBackend,
     Option<tauri_plugin_whisper_core::diarization::pipeline::DiarizationPipeline>,
 )> {
-    use tauri_plugin_whisper_core::diarization::pipeline::DiarizationPipeline;
     let mut model = TinyBackend::with_terms(terms)?;
     model.english = match language.as_str() {
         "tr" => false,
@@ -198,7 +197,17 @@ fn bundled_models(
     model.load(&dir.join("tinyasr"), false)?;
     let pipeline = enabled
         .unwrap_or(false)
-        .then(|| DiarizationPipeline::new(&dir.join("sortformer")))
+        .then(|| {
+            #[cfg(target_os = "macos")]
+            {
+                crate::nemotron::load(&dir.join("nemotron"))
+            }
+            #[cfg(not(target_os = "macos"))]
+            {
+                use tauri_plugin_whisper_core::diarization::pipeline::DiarizationPipeline;
+                DiarizationPipeline::new(&dir.join("sortformer"))
+            }
+        })
         .transpose()?;
     Ok((model, pipeline))
 }
@@ -226,7 +235,7 @@ pub async fn load_meeting_models(
         return Err(WhisperError::StreamAlreadyActive);
     }
     *state.backend.lock().unwrap() = Some(Box::new(model));
-    // A language-only switch reuses the existing Sortformer pipeline.
+    // A language-only switch reuses the existing diarization pipeline.
     if enabled.is_some() {
         *state.diarization.lock().unwrap() = pipeline;
     }
@@ -406,4 +415,72 @@ mod tests {
             assert!(text.to_lowercase().contains("meeting"));
         }
     }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+#[test]
+#[ignore = "Requires PACKAGED_RESOURCES and the English eight-speaker demo PCM16"]
+fn long_meeting_benchmark() {
+    use std::time::Instant;
+    let data = std::fs::read(std::env::var("NEMOTRON_TEST_PCM").unwrap()).unwrap();
+    let pcm: Vec<_> = data
+        .chunks_exact(2)
+        .map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.)
+        .collect();
+    assert!(!pcm.is_empty());
+    let (backend, pipe) = bundled_models(
+        Path::new(&std::env::var("PACKAGED_RESOURCES").unwrap()),
+        "",
+        Some(true),
+        "en".into(),
+    )
+    .unwrap();
+    let mut pipe = pipe.unwrap();
+    let mut sys = backend.decoder().unwrap();
+    let mut mic = backend.decoder().unwrap();
+    let mut latencies = Vec::new();
+    let mut commits = 0;
+    let mut slots = [0usize; 8];
+    let mut done = 0;
+    let begin = Instant::now();
+    let mut previous = begin;
+    let mut buf = [0.; 1600];
+    let mut input = pcm.iter().copied().cycle();
+    for tick in 1..=72000 {
+        for sample in &mut buf {
+            *sample = input.next().unwrap();
+        }
+        let start = Instant::now();
+        for event in sys.push(&buf).into_iter().chain(mic.push(&[0.; 1600])) {
+            if matches!(event, StreamEvent::Commit(_)) {
+                commits += 1;
+            }
+        }
+        let end = pipe.feed(&buf, false).unwrap().unwrap();
+        if end > done {
+            for t in pipe.interval(done, end).unwrap() {
+                slots[t.speaker_id] += 1;
+            }
+            done = end;
+        }
+        latencies.push(start.elapsed().as_micros());
+        if tick % 18000 == 0 {
+            latencies.sort_unstable();
+            println!("elapsed_min={} wall_s={:.3} p95_us={} p99_us={} max_us={} over_100ms={} commits={} slots={}",tick/600,previous.elapsed().as_secs_f64(),latencies[17100],latencies[17820],latencies[17999],latencies.iter().filter(|&&v|v>100000).count(),commits,slots.iter().filter(|&&n|n>0).count());
+            latencies.clear();
+            previous = Instant::now();
+        }
+    }
+    let tail = Instant::now();
+    let events = sys.finish().len() + mic.finish().len();
+    let end = pipe.feed(&[], true).unwrap().unwrap();
+    println!(
+        "tail_ms={} final_events={} end_ms={} total_s={:.3}",
+        tail.elapsed().as_millis(),
+        events,
+        end,
+        begin.elapsed().as_secs_f64()
+    );
+    assert_eq!(end, 7_200_000);
+    assert!(commits > 0);
 }

@@ -5,7 +5,7 @@ import { hasAudio, speakers } from './meetingStorage';
 
 export type Profile = { id: string; name: string; count: number };
 export const enabled = () => localStorage.getItem('voice.recognition') === 'on';
-export const eligible = (key: string) => /^speaker_[0-3]$/.test(key);
+export const eligible = (key: string) => /^speaker_[0-7]$/.test(key);
 export function available(m: Meeting, live: boolean) {
   return (
     enabled() &&

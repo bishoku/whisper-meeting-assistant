@@ -67,6 +67,18 @@ export function useAssistant(
     await invoke('save_snapshot', { id, snapshot });
     update(id, snapshot);
   }
+  // Keep the latest completed analysis available after an interrupted recording.
+  const checkpoint = useRef(Promise.resolve());
+  const snapshot = session?.snapshot;
+  useEffect(() => {
+    const id = draft.current?.id;
+    if (!id || !snapshot || session !== running.current) return;
+    checkpoint.current = checkpoint.current
+      .then(async () => {
+        await invoke('save_snapshot', { id, snapshot });
+      })
+      .catch((e) => report(msg('Analiz kaydedilemedi. ') + errorMessage(e)));
+  }, [session, snapshot]);
   function done(m: Meeting) {
     const s = running.current;
     running.current = undefined;
@@ -77,7 +89,11 @@ export function useAssistant(
     setSaving((ids) => [...ids, m.id]);
     void (async () => {
       const initial = s.snapshot;
-      if (initial) await persist(m.id, initial);
+      await checkpoint.current;
+      if (initial)
+        await persist(m.id, initial).catch((e) =>
+          report(msg('Analiz kaydedilemedi. ') + errorMessage(e)),
+        );
       await s.finish(m);
       if (s.snapshot && s.snapshot !== initial) await persist(m.id, s.snapshot);
       if (s.error && s.active) report(m.data.title + ' · ' + s.error);

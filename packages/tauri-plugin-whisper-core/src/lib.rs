@@ -39,7 +39,7 @@ pub use state::{
     DownloadProgressPayload, FinalResultPayload, PartialResultPayload,
     SegmentPayload, WhisperPluginState, RecordingTranscribeProgressPayload,
 };
-pub use recording_worker::{RecordingTranscript, RecordingTranscriptSegment};
+pub use recording_worker::{transcribe_import, BatchProgress, RecordingTranscript, RecordingTranscriptSegment};
 
 use tauri::{
     plugin::{Builder, TauriPlugin},

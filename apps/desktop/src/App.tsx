@@ -1,3 +1,11 @@
+import { Backups, Bulk } from './components/ArchiveTools';
+import {
+  nearestLine,
+  suggestTitle,
+  speakingTimes,
+} from './services/meetingInsights';
+import { useProtection, useCaptureHealth } from './hooks/useProtection';
+import { TranscriptFind } from './components/TranscriptFind';
 import { MeetingMenu } from './components/MeetingMenu';
 import { Memory, useMemory } from './components/Memory';
 import { tr } from './services/memory';
@@ -7,14 +15,21 @@ import { appLanguage, setAppLanguage, type Language } from './i18n';
 import { Languages, SpeechLanguage } from './components/OutputLanguage';
 import { msg, locale } from './i18n';
 import { ArchivePanel } from './components/ArchivePanel';
-import { LiveSpeakers, LiveLine, Incoming } from './components/LiveSpeakers';
+import {
+  LiveSpeakers,
+  LiveLine,
+  Incoming,
+  speakerColor,
+} from './components/LiveSpeakers';
 import {
   AssistantPanel,
   PlanFields,
   AssistantSettings,
 } from './components/Assistant';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useMemo, useCallback, useEffect, useRef, useState } from 'react';
 import {
+  BookmarkPlus,
+  Search,
   Play,
   Database,
   Users,
@@ -57,6 +72,10 @@ import {
 } from './utils/exportTranscript';
 
 type Mode =
+  | 'bulk'
+  | 'general'
+  | 'storage'
+  | 'prompts'
   | 'memory'
   | 'research'
   | 'all'
@@ -87,6 +106,19 @@ export default function App() {
   const c = useTauriWhisper(),
     h = useMeetings(c.ensureLanguage);
   const memory = useMemory(h);
+  const [theme, setTheme] = useState(
+    () => localStorage.getItem('appearance') || 'system',
+  );
+  useEffect(() => {
+    const query = window.matchMedia('(prefers-color-scheme: dark)');
+    const apply = () => {
+      document.documentElement.dataset.theme =
+        theme === 'system' ? (query.matches ? 'dark' : 'light') : theme;
+    };
+    apply();
+    query.addEventListener('change', apply);
+    return () => query.removeEventListener('change', apply);
+  }, [theme]);
   const [ui, setUi] = useState(appLanguage);
   const [retryLanguage, retryIn] = useState<Language>('tr');
   useEffect(() => {
@@ -94,6 +126,18 @@ export default function App() {
   }, [ui]);
   const [voiceRevision, bumpVoice] = useState(0);
   const [mode, open] = useState<Mode>('');
+  const noteClose = useRef<(() => void) | null>(null);
+  const [backTo, setBackTo] = useState<{ context?: string; target: string }>();
+  const sections: [Mode, string][] = [
+    ['general', tr('Genel', 'General')],
+    ['settings', tr('Ses ve transkript', 'Audio & transcript')],
+    ['llm', tr('Yapay zekâ', 'AI providers')],
+    ['prompts', msg('Toplantı notları')],
+    ['assistant', msg('Canlı Asistan')],
+    ['voices', msg('Ses profilleri')],
+    ['storage', tr('Depolama ve gizlilik', 'Storage & privacy')],
+  ];
+  const section = sections.find(([key]) => key === mode);
   const [value, set] = useState('');
   const [id, who] = useState('');
   const [merge, into] = useState('');
@@ -103,7 +147,15 @@ export default function App() {
   const [active, highlight] = useState(-1);
   const box = useRef<HTMLDialogElement>(null);
   const feed = useRef<HTMLDivElement>(null);
-  const follow = useRef(true);
+  const [following, follow] = useState(true);
+  const [finding, find] = useState(false);
+  const [detached, detach] = useState(false);
+  const seekMatch = useCallback((index: number) => go({ index }), []);
+  const findButton = useRef<HTMLButtonElement>(null);
+  function closeFind() {
+    find(false);
+    findButton.current?.focus();
+  }
   const m = h.current,
     d = m?.data;
   const playable =
@@ -113,6 +165,15 @@ export default function App() {
     !m.deletionPending &&
     h.busy !== msg('Siliniyor…');
   const people = m ? speakers(m) : [];
+  const marks = d?.marks || [];
+  const suggested = useMemo(
+    () => (d && !h.live ? suggestTitle(d) : ''),
+    [d?.segments, d?.language, h.live],
+  );
+  const times = useMemo(
+    () => (d && !h.live ? speakingTimes(d) : undefined),
+    [d?.segments, h.live],
+  );
   const rows = mode === 'all' ? h.items : m ? [m] : [];
   const a = h.assistant;
   const activeSession =
@@ -126,9 +187,58 @@ export default function App() {
     !m.interrupted;
   useEffect(() => setArchiveId(''), [m?.id, h.live]);
   const panel = h.live && activeSession && a.open;
-  const close = () => {
-    open('');
-  };
+  const close = useCallback(() => open(''), []);
+  function dismiss() {
+    if ((mode === 'bulk' || mode === 'storage') && h.busy) return;
+    if (mode === 'notes' && noteClose.current) return noteClose.current();
+    if (mode === 'memory' || mode === 'research') setBackTo(undefined);
+    close();
+  }
+  const health = useCaptureHealth(
+    h.live && d?.source !== 'import' ? d?.source : undefined,
+    h.bundle,
+  );
+  const interrupted = h.items.filter(
+    (row) => row.interrupted && !row.deletionPending,
+  );
+  useProtection(
+    h.locked || a.saving.length > 0 || mode === 'notes',
+    () => {
+      if (mode === 'notes') {
+        dismiss();
+        return;
+      }
+      h.setError(
+        h.live
+          ? tr(
+              'Kapatmadan önce toplantıyı bitir.',
+              'End the meeting before quitting.',
+            )
+          : h.unsaved
+            ? tr(
+                'Kaydedilmemiş toplantı var. Tekrar kaydet.',
+                'Retry saving the unsaved meeting.',
+              )
+            : tr(
+                'İşlem sürüyor. Tamamlanınca tekrar kapat.',
+                'Work is in progress. Quit again after it finishes.',
+              ),
+      );
+    },
+    h.setError,
+  );
+  const results = mode === 'memory' || mode === 'research';
+  const contextId = backTo
+    ? backTo.context
+    : mode === 'research'
+      ? m?.id
+      : undefined;
+  const context =
+    contextId === m?.id ? m : h.items.find((item) => item.id === contextId);
+  useEffect(() => {
+    if (backTo && (backTo.target !== m?.id || (backTo.context && !context)))
+      setBackTo(undefined);
+  }, [m?.id, context, backTo]);
   useEffect(() => {
     if (mode === 'voices') bumpVoice((n) => n + 1);
   }, [mode]);
@@ -146,6 +256,7 @@ export default function App() {
       return;
     }
     close();
+    find(false);
     go({ index: i });
   }
   const editSpeaker = useCallback(
@@ -161,20 +272,53 @@ export default function App() {
     if (mode) {
       box.current?.showModal();
       box.current?.scrollTo(0, 0);
+      box.current?.querySelector('.settingsContent')?.scrollTo(0, 0);
     } else box.current?.close();
   }, [mode]);
   useEffect(() => {
-    if (h.live && follow.current && feed.current)
-      feed.current.scrollTop = feed.current.scrollHeight;
-  }, [d?.segments, h.partial, h.live]);
+    find(false);
+    follow(true);
+    detach(false);
+    highlight(-1);
+  }, [m?.id]);
   useEffect(() => {
-    if (jump.index >= 0)
-      document
-        .getElementById('line-' + jump.index)
-        ?.scrollIntoView({ block: 'center' });
-    else if (feed.current) feed.current.scrollTop = 0;
-    follow.current = jump.index < 0;
+    if (!m || mode || !d?.segments.length) return;
+    function shortcut(e: KeyboardEvent) {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'f') {
+        e.preventDefault();
+        find(true);
+        (
+          document.getElementById('findTranscript') as HTMLInputElement | null
+        )?.select();
+      }
+    }
+    window.addEventListener('keydown', shortcut);
+    return () => window.removeEventListener('keydown', shortcut);
+  }, [m?.id, mode, d?.segments.length]);
+  function center(index: number) {
+    const el = feed.current;
+    const line = document.getElementById('line-' + index);
+    if (!el || !line) return;
+    const top =
+      line.getBoundingClientRect().top - el.getBoundingClientRect().top;
+    el.scrollTop +=
+      top - Math.max(0, (el.clientHeight - line.offsetHeight) / 2);
+  }
+  useEffect(() => {
+    if (h.live && following && feed.current)
+      feed.current.scrollTop = feed.current.scrollHeight;
+  }, [d?.segments, h.partial, h.live, following]);
+  useEffect(() => {
+    if (jump.index >= 0) {
+      center(jump.index);
+      if (h.live) follow(false);
+      if (active >= 0) detach(true);
+    } else if (feed.current && !h.live) feed.current.scrollTop = 0;
   }, [jump, m?.id]);
+  useEffect(() => {
+    if (active < 0) return;
+    if (!detached) center(active);
+  }, [active, detached]);
   useEffect(() => {
     if (h.locked || m || mode || c.audioSource === 'mic') return;
     void c.refreshCapturableApps();
@@ -195,17 +339,20 @@ export default function App() {
     });
   return (
     <>
-      {!panel && !archived && (
-        <Catalog
-          h={h}
-          open={open}
-          choose={(key, index = -1) => {
-            h.select(key);
-            go({ index });
-            h.setNotice('');
-          }}
-        />
-      )}
+      <Catalog
+        hidden={!!panel || archived}
+        h={h}
+        open={(key) => {
+          setBackTo(undefined);
+          open(key === 'settings' ? 'general' : key);
+        }}
+        choose={(key, index = -1) => {
+          setBackTo(undefined);
+          h.select(key);
+          go({ index });
+          h.setNotice('');
+        }}
+      />
       <main className={panel || archived ? 'withAssistant' : ''}>
         <header className={m && !h.live ? 'savedHeader' : ''}>
           <span>
@@ -356,6 +503,38 @@ export default function App() {
             </button>
           )}
         </header>
+        {!m && !!interrupted.length && (
+          <div className="message warning" role="status">
+            {tr('Kesilen toplantılar', 'Interrupted meetings')} ·{' '}
+            {interrupted.length}
+            <button
+              disabled={h.locked}
+              onClick={() => h.select(interrupted[0].id)}
+            >
+              {tr('Son kaydı incele', 'Review latest')}
+            </button>
+          </div>
+        )}
+        {health && (
+          <div className="message warning" role="status">
+            {health}
+          </div>
+        )}
+        {backTo && !results && m?.id === backTo.target && (
+          <button
+            className="returnResults"
+            onClick={() => {
+              if (backTo.context) {
+                h.select(backTo.context);
+                go({ index: -1 });
+                setBackTo({ ...backTo, target: backTo.context });
+              }
+              open(backTo.context ? 'research' : 'memory');
+            }}
+          >
+            ← {tr('Sonuçlara dön', 'Back to results')}
+          </button>
+        )}
         {h.busy && (
           <div className="message">
             {h.busy}
@@ -393,7 +572,7 @@ export default function App() {
               }
             >
               <div className="row">
-                <h1>{d.title}</h1>
+                <h1 title={d.title}>{d.title}</h1>
                 <button
                   title={msg('Adı değiştir')}
                   disabled={!!h.busy || h.unsaved}
@@ -405,20 +584,90 @@ export default function App() {
                   <Pencil />
                 </button>
                 {!h.live && <Favorite m={m} h={h} />}
+                {h.live && (
+                  <button
+                    className="markMoment"
+                    title={tr('Bu anı işaretle', 'Bookmark this moment')}
+                    aria-label={tr('Bu anı işaretle', 'Bookmark this moment')}
+                    disabled={!!h.busy}
+                    onClick={() => {
+                      const at = Math.max(
+                        0,
+                        Date.now() - Date.parse(d.createdAt),
+                      );
+                      if (!marks.length || at - marks[marks.length - 1] > 900)
+                        h.edit({ marks: [...marks, at] });
+                    }}
+                  >
+                    <BookmarkPlus size={16} />
+                    {marks.length || ''}
+                  </button>
+                )}
+                {!!d.segments.length && (
+                  <button
+                    ref={findButton}
+                    className="findButton"
+                    aria-expanded={finding}
+                    aria-label={tr('Transkriptte ara', 'Find in transcript')}
+                    title={tr(
+                      'Transkriptte ara · ⌘F',
+                      'Find in transcript · ⌘F',
+                    )}
+                    onClick={() => find((v) => !v)}
+                  >
+                    <Search size={16} />
+                  </button>
+                )}
               </div>
-              <p>
-                {date(m)} · {time(d.durationMs)} · {sourceLabel(d)} ·{' '}
-                {d.language === 'en' ? 'EN' : 'TR'} ·{' '}
+              <p className={h.live ? 'recordingStatus' : undefined}>
+                {!h.live && date(m) + ' · ' + time(d.durationMs) + ' · '}
+                {sourceLabel(d)} · {d.language === 'en' ? 'EN' : 'TR'} ·{' '}
                 {m.wavPath && !m.missing
                   ? h.live
                     ? msg('Ses saklanıyor')
                     : size(m.bytes) + msg(' ses')
                   : msg('Yalnızca metin')}
+                {h.live && activeSession && (
+                  <span className="sharingStatus">
+                    {' '}
+                    ·{' '}
+                    {activeSession.paused
+                      ? msg('Duraklatıldı')
+                      : tr('Metin paylaşımı', 'Text sharing')}{' '}
+                    · {activeSession.provider.name}
+                  </span>
+                )}
               </p>
 
               {(m.interrupted || d.issue || m.missing || m.deletionPending) && (
                 <div className="message warning">
-                  {m.interrupted && msg('Toplantı kesintiye uğradı. ')}
+                  {m.interrupted && (
+                    <>
+                      {tr(
+                        'Kayıt kesildi. Son kayıttan sonraki konuşmalar eksik olabilir.',
+                        'Recording interrupted. Speech after the last checkpoint may be missing.',
+                      )}
+                      {!!d.segments.length && (
+                        <button
+                          disabled={h.locked}
+                          onClick={() => h.recover(m)}
+                        >
+                          {tr('Mevcut metni koru', 'Keep transcript')}
+                        </button>
+                      )}
+                      {playable && (
+                        <button
+                          disabled={h.locked}
+                          onClick={() => {
+                            retryIn(d.language || 'tr');
+                            open('retry');
+                          }}
+                        >
+                          {tr('Sesten kurtar', 'Recover from audio')}
+                        </button>
+                      )}
+                    </>
+                  )}
                   {d.issue} {m.missing && msg('Ses dosyası bulunamadı.')}
                   {m.deletionPending &&
                     msg('Silme tamamlanamadı. Tekrar dene.')}
@@ -444,21 +693,52 @@ export default function App() {
                         )}
                         <ChevronDown size={13} />
                       </summary>
+                      <small>
+                        {tr(
+                          'Dökümdeki toplam konuşma süresinin dağılımı',
+                          'Share of total transcribed speech time',
+                        )}
+                      </small>
                       <div className="row people">
-                        {people.map((key, i) => (
+                        {people.map((key) => (
                           <button
                             key={key}
                             disabled={!!h.busy || h.unsaved}
-                            className={'color' + (i % 5)}
+                            className={speakerColor(key)}
                             onClick={() => editSpeaker(key)}
                           >
                             {speaker(m, key)}
+                            {times && (
+                              <small>
+                                {time(times.totals.get(key) || 0)} ·{' '}
+                                {Math.round(
+                                  (100 * (times.totals.get(key) || 0)) /
+                                    Math.max(1, times.total),
+                                )}
+                                %
+                              </small>
+                            )}
                             <Pencil size={12} />
                           </button>
                         ))}
                       </div>
                     </details>
                   )}
+                  {suggested &&
+                    d.title !== suggested &&
+                    d.title.includes(' · ') && (
+                      <button
+                        className="titleSuggestion"
+                        title={suggested}
+                        disabled={h.locked}
+                        onClick={() => {
+                          set(suggested);
+                          open('title');
+                        }}
+                      >
+                        {tr('Başlık önerisi', 'Suggested title')} · {suggested}
+                      </button>
+                    )}
                   <Tags key={m.id} m={m} h={h} />
                   {d.memoryOff && (
                     <small>
@@ -469,6 +749,40 @@ export default function App() {
                     </small>
                   )}
                 </div>
+              )}
+              {!!marks.length && (
+                <details className="marks">
+                  <summary>
+                    {tr('İşaretli anlar', 'Bookmarks')} · {marks.length}
+                  </summary>
+                  {marks.map((at) => (
+                    <div key={at}>
+                      <button
+                        disabled={!d.segments.length}
+                        onClick={() => jumpTo(at, nearestLine(d, at))}
+                      >
+                        {time(at)}
+                      </button>
+                      {playable && (
+                        <button
+                          aria-label={time(at) + msg(' konumundan dinle')}
+                          onClick={() => player.current?.seek(at)}
+                        >
+                          <Play />
+                        </button>
+                      )}
+                      <button
+                        disabled={!!h.busy || h.unsaved}
+                        aria-label={tr('İşareti kaldır', 'Remove bookmark')}
+                        onClick={() =>
+                          h.edit({ marks: marks.filter((t) => t !== at) })
+                        }
+                      >
+                        <X />
+                      </button>
+                    </div>
+                  ))}
+                </details>
               )}
               {available(m, h.live) && people.some(eligible) && !h.unsaved && (
                 <Suggestions
@@ -481,13 +795,32 @@ export default function App() {
                 />
               )}
             </div>
+            {finding && (
+              <TranscriptFind
+                key={m.id}
+                meeting={m}
+                jump={seekMatch}
+                close={closeFind}
+              />
+            )}
             <div
               className="feed"
               ref={feed}
+              onWheel={() => {
+                if (active >= 0) detach(true);
+              }}
               onScroll={(e) => {
                 const el = e.currentTarget;
-                follow.current =
-                  el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+                if (h.live)
+                  follow(el.scrollHeight - el.scrollTop - el.clientHeight < 30);
+                else if (active >= 0) {
+                  const row = document
+                    .getElementById('line-' + active)
+                    ?.getBoundingClientRect();
+                  const box = el.getBoundingClientRect();
+                  if (row && (row.bottom <= box.top || row.top >= box.bottom))
+                    detach(true);
+                }
               }}
             >
               {!d.segments.length && !h.partial.Mic && !h.partial.System && (
@@ -541,7 +874,7 @@ export default function App() {
                       <button
                         title={msg('Adı değiştir')}
                         disabled={!!h.busy || h.unsaved}
-                        className={'color' + (people.indexOf(s.speaker_id) % 5)}
+                        className={speakerColor(s.speaker_id)}
                         onClick={() => editSpeaker(s.speaker_id)}
                       >
                         {speaker(m, s.speaker_id)}
@@ -555,6 +888,16 @@ export default function App() {
                 <Incoming micName={speaker(m, h.micId)} partial={h.partial} />
               )}
             </div>
+            {h.live && !following && (
+              <button className="followAction" onClick={() => follow(true)}>
+                {tr('Canlıya dön', 'Jump to live')} ↓
+              </button>
+            )}
+            {playable && active >= 0 && detached && (
+              <button className="followAction" onClick={() => detach(false)}>
+                {tr('Çalan satıra dön', 'Follow playback')}
+              </button>
+            )}
             {playable && (
               <Player
                 key={m.id}
@@ -567,6 +910,7 @@ export default function App() {
                       : d.segments.findIndex(
                           (s) => s.start_ms <= ms && ms < s.end_ms,
                         );
+                  if (ms < 0) detach(false);
                   highlight(next);
                 }}
               />
@@ -585,7 +929,10 @@ export default function App() {
       </main>
       {archived && m && (
         <ArchivePanel
-          research={() => open('research')}
+          research={() => {
+            setBackTo(undefined);
+            open('research');
+          }}
           key={m.id}
           m={m}
           a={a}
@@ -609,42 +956,56 @@ export default function App() {
         className={
           mode === 'memory' || mode === 'research'
             ? 'memoryDialog'
-            : [
-                  'settings',
-                  'voices',
-                  'llm',
-                  'notes',
-                  'assistant',
-                  'enable',
-                ].includes(mode)
-              ? 'notesDialog'
-              : ''
+            : section
+              ? 'notesDialog settingsDialog'
+              : mode === 'bulk' || mode === 'notes' || mode === 'enable'
+                ? 'notesDialog'
+                : ''
         }
         ref={box}
-        onCancel={close}
+        aria-label={
+          section
+            ? msg('Ayarlar')
+            : results
+              ? tr('Arşivi keşfet', 'Explore archive')
+              : undefined
+        }
+        onCancel={(e) => {
+          e.preventDefault();
+          dismiss();
+        }}
       >
-        <button className="x" onClick={close} aria-label={msg('Kapat')}>
+        <button className="x" onClick={dismiss} aria-label={msg('Kapat')}>
           <X />
         </button>
-        {(mode === 'memory' || mode === 'research') && (
-          <Memory
-            h={h}
-            memory={memory}
-            context={mode === 'research' ? m : undefined}
-            configure={() => open('llm')}
-            open={(s) => {
-              const meeting = h.items.find((x) => x.id === s.meeting);
-              if (!meeting || h.live) return;
-              const index = meeting.data.segments.findIndex(
-                (x) => x.start_ms === s.at,
-              );
-              h.select(s.meeting);
-              setArchiveId('');
-              go({ index: s.index < 0 ? -1 : index });
-              close();
-            }}
-          />
+        {(results || backTo) && (
+          <div className="memoryHolder" hidden={!results}>
+            <Memory
+              h={h}
+              memory={memory}
+              context={context}
+              configure={() => open('llm')}
+              open={(s) => {
+                const meeting = h.items.find((x) => x.id === s.meeting);
+                if (!meeting || h.live) return false;
+                const index = meeting.data.segments.findIndex(
+                  (x) => x.start_ms === s.at,
+                );
+                if (s.index >= 0 && index < 0) {
+                  return false;
+                }
+                find(false);
+                setBackTo({ context: context?.id, target: s.meeting });
+                h.select(s.meeting);
+                setArchiveId('');
+                go({ index: s.index < 0 ? -1 : index });
+                close();
+                return true;
+              }}
+            />
+          </div>
         )}
+        {mode === 'bulk' && <Bulk h={h} />}
         {mode === 'enable' && (
           <>
             <h2>{msg('Canlı Asistan')}</h2>
@@ -680,84 +1041,150 @@ export default function App() {
           </>
         )}
 
-        {['settings', 'voices', 'llm', 'assistant'].includes(mode) && (
+        {section && (
           <>
-            <h2>{msg('Ayarlar')}</h2>
-            <div className="row noteTabs">
-              <button
-                aria-pressed={mode === 'settings'}
-                onClick={() => open('settings')}
-              >
-                {msg('Transkript')}
-              </button>
-              <button aria-pressed={mode === 'llm'} onClick={() => open('llm')}>
-                {msg('Toplantı notları')}
-              </button>
-              <button
-                aria-pressed={mode === 'assistant'}
-                onClick={() => open('assistant')}
-              >
-                {msg('Canlı Asistan')}
-              </button>
-              <button
-                aria-pressed={mode === 'voices'}
-                onClick={() => open('voices')}
-              >
-                {msg('Ses profilleri')}
-              </button>
+            <nav className="settingsNav" aria-label={msg('Ayarlar')}>
+              <h2>{msg('Ayarlar')}</h2>
+              {sections.map(([key, label]) => (
+                <button
+                  key={key}
+                  disabled={!!h.busy}
+                  aria-current={mode === key ? 'page' : undefined}
+                  onClick={() => open(key)}
+                >
+                  {label}
+                </button>
+              ))}
+            </nav>
+            <div className="settingsContent">
+              <h2>{section[1]}</h2>
+              {mode === 'voices' && (
+                <VoiceSettings diarization={c.diarizationEnabled} />
+              )}
+              {mode === 'assistant' && (
+                <AssistantSettings a={a} configure={() => open('llm')} />
+              )}
+              {(mode === 'llm' || mode === 'prompts') && (
+                <NoteSettings
+                  key={mode}
+                  prompts={mode === 'prompts'}
+                  back={
+                    m && !h.live && d?.segments.length && !m.interrupted
+                      ? () => open('notes')
+                      : undefined
+                  }
+                />
+              )}
+              {mode === 'general' && (
+                <>
+                  <label>
+                    {tr('Görünüm', 'Appearance')}
+                    <select
+                      value={theme}
+                      onChange={(e) => {
+                        setTheme(e.target.value);
+                        localStorage.setItem('appearance', e.target.value);
+                      }}
+                    >
+                      <option value="system">{tr('Sistem', 'System')}</option>
+                      <option value="light">{tr('Açık', 'Light')}</option>
+                      <option value="dark">{tr('Koyu', 'Dark')}</option>
+                    </select>
+                  </label>
+                  <label>
+                    {msg('Uygulama dili')}
+                    <select
+                      value={ui}
+                      onChange={(e) => {
+                        setAppLanguage(e.target.value as Language);
+                        setUi(e.target.value as Language);
+                      }}
+                    >
+                      <Languages />
+                    </select>
+                  </label>
+                  <small>
+                    {tr(
+                      'Arayüz dili anında değişir. Toplantı dilini Ses ve transkript bölümünden, yanıt dilini ilgili asistan ayarından seçebilirsin.',
+                      'Interface changes apply immediately. Set speech language in Audio & transcript and output language in each AI feature.',
+                    )}
+                  </small>
+                </>
+              )}
+              {mode === 'settings' && <Settings c={c} close={close} />}
+              {mode === 'storage' && (
+                <>
+                  <Backups h={h} />
+                  <button
+                    disabled={h.locked || !h.items.length}
+                    onClick={() => open('bulk')}
+                  >
+                    {tr(
+                      'Toplu etiketleme ve ses temizliği',
+                      'Bulk tagging and audio cleanup',
+                    )}
+                  </button>
+                  <p>
+                    {tr('Bu Mac’teki toplantılar', 'Meetings on this Mac')} ·{' '}
+                    {h.items.length}
+                  </p>
+                  <strong>
+                    {tr('Ses dosyaları', 'Audio files')} ·{' '}
+                    {size(
+                      h.items.reduce(
+                        (total, item) =>
+                          total + (item.missing ? 0 : item.bytes),
+                        0,
+                      ),
+                    )}
+                  </strong>
+                  <p>
+                    {tr(
+                      'Metni ve notları korumak için toplantının diğer işlemler menüsünden yalnızca sesi silebilirsin.',
+                      'To keep transcripts and notes, delete only the audio from the meeting actions menu.',
+                    )}
+                  </p>
+                  <button
+                    disabled={h.locked}
+                    onClick={() => {
+                      setBackTo(undefined);
+                      open('memory');
+                    }}
+                  >
+                    {tr(
+                      'Yerel arama dizinini yönet',
+                      'Manage local search index',
+                    )}
+                  </button>
+                </>
+              )}
+              {mode === 'storage' && !!h.items.length && (
+                <details className="archiveCleanup">
+                  <summary>
+                    {tr('Arşiv yönetimi', 'Archive management')}
+                  </summary>
+                  <button
+                    className="red"
+                    disabled={h.locked}
+                    onClick={() => open('all')}
+                  >
+                    <Trash2 />
+                    {msg('Tüm arşivi temizle')}
+                  </button>
+                </details>
+              )}
             </div>
           </>
         )}
-        {mode === 'voices' && (
-          <VoiceSettings diarization={c.diarizationEnabled} />
-        )}
-        {mode === 'assistant' && (
-          <AssistantSettings a={a} configure={() => open('llm')} />
-        )}
-        {mode === 'llm' && (
-          <NoteSettings
-            back={
-              m && !h.live && d?.segments.length && !m.interrupted
-                ? () => open('notes')
-                : undefined
-            }
-          />
-        )}
         {mode === 'notes' && m && (
           <MeetingNotes
+            requestClose={noteClose}
+            close={close}
             key={m.id}
             meeting={m}
             save={h.saveNotes}
             configure={() => open('llm')}
           />
-        )}
-        {mode === 'settings' && (
-          <label>
-            {msg('Uygulama dili')}
-            <select
-              value={ui}
-              onChange={(e) => {
-                setAppLanguage(e.target.value as Language);
-                setUi(e.target.value as Language);
-              }}
-            >
-              <Languages />
-            </select>
-          </label>
-        )}
-        {mode === 'settings' && <Settings c={c} close={close} />}
-        {mode === 'settings' && !!h.items.length && (
-          <details className="archiveCleanup">
-            <summary>{tr('Arşiv yönetimi', 'Archive management')}</summary>
-            <button
-              className="red"
-              disabled={h.locked}
-              onClick={() => open('all')}
-            >
-              <Trash2 />
-              {msg('Tüm arşivi temizle')}
-            </button>
-          </details>
         )}
         {mode === 'exclude' && m && (
           <>
@@ -913,6 +1340,15 @@ export default function App() {
               onChange={(e) => set(e.target.value)}
               placeholder={mode === 'speaker' ? speaker(m, id) : msg('Başlık')}
             />
+            {mode === 'title' && suggested && suggested !== value && (
+              <button
+                type="button"
+                className="titleSuggestion"
+                onClick={() => set(suggested)}
+              >
+                {tr('Başlık önerisi', 'Suggested title')} · {suggested}
+              </button>
+            )}
             {mode === 'speaker' && (
               <>
                 <p>{msg('Değişiklik yalnızca bu toplantı için geçerli.')}</p>

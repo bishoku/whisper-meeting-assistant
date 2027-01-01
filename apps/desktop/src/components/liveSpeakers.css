@@ -7,7 +7,7 @@
   overflow-x: auto;
 }
 .neutralVoice {
-  color: #5f6c88;
+  color: light-dark(#5f6c88, #bbc5db);
 }
 .voiceStrip .voicePerson {
   display: flex;
@@ -38,7 +38,7 @@
   width: 48px;
   height: 48px;
   border-radius: 50%;
-  background: color-mix(in srgb, currentColor 12%, white);
+  background: color-mix(in srgb, currentColor 12%, var(--surface));
   font-weight: 650;
   font-size: 16px;
   letter-spacing: -0.4px;
@@ -76,14 +76,14 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  color: #25304b;
+  color: light-dark(#25304b, #edf0fc);
   margin-top: 3px;
 }
 .voiceMeta {
   font-size: 11px;
   font-weight: 450;
   font-variant-numeric: tabular-nums;
-  color: #63708a;
+  color: light-dark(#63708a, #bbc5db);
   line-height: 15px;
   display: flex;
   align-items: center;
@@ -147,10 +147,10 @@
   margin-top: 3px;
   line-height: 1.6;
   font-size: 15px;
-  color: #24314b;
+  color: light-dark(#24314b, #edf0fc);
 }
 .voiceLine.incoming {
-  background: color-mix(in srgb, currentColor 7%, white);
+  background: color-mix(in srgb, currentColor 7%, var(--surface));
   margin: 4px 0;
 }
 .speakingDots {

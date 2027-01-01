@@ -1,7 +1,8 @@
+import { ChatComposer, useChatScroll } from './ChatComposer';
 import { msg, locale } from '../i18n';
 import { ChatAnswer } from './ChatAnswer';
 import { ResizablePanel } from './ResizablePanel';
-import { useState, useEffect, useRef } from 'react';
+import { useState } from 'react';
 import {
   Sparkles,
   ChevronRight,
@@ -9,7 +10,6 @@ import {
   Play,
   RefreshCw,
   X,
-  Send,
   Check,
   PanelRightClose,
   Clock3,
@@ -98,7 +98,7 @@ export function AssistantSettings({
           set={(providerId) => set({ providerId })}
         />
       )}
-      <div className="row">
+      <div className="row intervalRow">
         <Interval value={form.interval} set={(interval) => set({ interval })} />
         <OutputLanguage target="live" />
       </div>
@@ -475,15 +475,16 @@ export function AssistantPanel({
   const s = a.session!;
   const [question, type] = useState('');
   const [confirm, ask] = useState(false);
-  const feed = useRef<HTMLDivElement>(null);
+  const scroll = useChatScroll(
+    a.tab === 2,
+    String(a.tab),
+    s.streaming,
+    s.chat.length,
+  );
   const snap = s.snapshot;
   const left = s.plan.minutes * 60000 - m.data.durationMs;
   const near = !!s.plan.minutes && left <= 300000;
   const blocked = !!s.busy || !s.active;
-  useEffect(() => {
-    if (feed.current)
-      feed.current.scrollTop = a.tab === 2 ? feed.current.scrollHeight : 0;
-  }, [a.tab, s.chat.length, s.streaming]);
   const run = (mode: 'manual' | 'closing') => {
     a.setTab(0);
     void s.run(m, mode);
@@ -536,7 +537,7 @@ export function AssistantPanel({
           {s.error}
         </p>
       )}
-      <div className="panelScroll" ref={feed}>
+      <div className="panelScroll" {...scroll.feed}>
         {a.tab === 2 ? (
           <>
             {!s.chat.length && (
@@ -610,31 +611,32 @@ export function AssistantPanel({
         )}
       </div>
       {a.tab === 2 && (
-        <form
-          className="askBar"
-          onSubmit={async (e) => {
-            e.preventDefault();
-            if (blocked || !question.trim()) return;
-            const n = s.chat.length;
-            await s.run(m, 'chat', question.trim());
-            if (s.chat.length > n) type('');
-          }}
-        >
-          <input
+        <>
+          {scroll.resume}
+          <ChatComposer
+            question={question}
+            set={type}
             disabled={blocked}
+            scope={[
+              tr('Bu toplantı', 'This meeting'),
+              s.referenceCount
+                ? tr('İlgili analizler', 'Related analyses') +
+                  ' · ' +
+                  s.referenceCount
+                : '',
+              s.provider.name,
+            ]
+              .filter(Boolean)
+              .join(' · ')}
             placeholder={msg('Toplantı hakkında sor…')}
-            aria-label={msg('Sorun')}
-            value={question}
-            onChange={(e) => type(e.target.value)}
+            stop={s.chatting ? () => s.cancelChat() : undefined}
+            send={async () => {
+              const n = s.chat.length;
+              await s.run(m, 'chat', question.trim());
+              if (s.chat.length > n) type('');
+            }}
           />
-          <button
-            className="primary"
-            disabled={!question.trim() || blocked}
-            aria-label={msg('Gönder')}
-          >
-            <Send />
-          </button>
-        </form>
+        </>
       )}
       <div className="panelFoot">
         <div className="row">

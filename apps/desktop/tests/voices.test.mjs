@@ -32,7 +32,9 @@ test('voice recognition defaults off and requires remote audio', () => {
   assert.equal(available({ ...m, data: { source: 'mic' } }, true), false);
   assert.equal(eligible('Sen'), false);
   assert.equal(eligible('speaker_unknown'), false);
-  assert.equal(eligible('speaker_4'), false);
+  for (let n = 0; n < 8; n++) assert.equal(eligible('speaker_' + n), true);
+  assert.equal(eligible('speaker_8'), false);
+  assert.equal(eligible('speaker_10'), false);
 });
 test('short clips and assigned speakers do not trigger automatic queries', () => {
   const segment = (speaker_id, end_ms = 2800) => ({

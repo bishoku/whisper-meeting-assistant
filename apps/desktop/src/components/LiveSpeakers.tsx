@@ -1,5 +1,6 @@
+import { tr } from '../services/memory';
 import { msg, locale } from '../i18n';
-import { memo, useEffect, useMemo, useRef } from 'react';
+import { useState, memo, useEffect, useMemo, useRef } from 'react';
 import { listen } from '@tauri-apps/api/event';
 import { AudioLines } from 'lucide-react';
 import type {
@@ -18,10 +19,10 @@ export function initials(name: string) {
     first + (words.length > 1 ? Array.from(words[words.length - 1])[0] : '')
   ).toLocaleUpperCase(locale());
 }
-function color(id: string) {
+export function speakerColor(id: string) {
   const n = /^speaker_(\d+)$/.exec(id);
   return n
-    ? 'color' + (1 + (Number(n[1]) % 4))
+    ? 'color' + (1 + (Number(n[1]) % 8))
     : id === 'Sen'
       ? 'color0'
       : 'neutralVoice';
@@ -104,6 +105,7 @@ export function LiveSpeakers({
   edit: (id: string) => void;
   recent?: Segment;
 }) {
+  const [expanded, expand] = useState(false);
   const { source, segments } = m.data;
   const totals = useMemo(() => {
     const result = new Map<string, number>();
@@ -115,45 +117,75 @@ export function LiveSpeakers({
       );
     return [...result];
   }, [segments, source, mic]);
+  const compact = totals.length > 4;
+  const last = recent?.speaker_id ?? segments[segments.length - 1]?.speaker_id;
   return (
-    <div className="voiceStrip" aria-label={msg('Konuşmacılar')}>
-      {totals.map(([id, ms]) => {
-        const name = speaker(m, id);
-        const isMic = id === mic && source !== 'sck';
-        return (
-          <button
-            type="button"
-            key={id}
-            className={'voicePerson ' + color(id)}
-            title={name + ' · ' + time(ms) + msg(' · Düzenle')}
-            onClick={() => edit(id)}
-          >
-            <Avatar
-              name={name}
-              flash={
-                recent?.speaker_id === id
-                  ? recent.start_ms + '-' + recent.end_ms
-                  : undefined
-              }
-            />
-            <span className="voiceName">{name}</span>
-            <span className="voiceMeta">
-              {isMic && <Meter channel="Mic" />}
-              {time(ms)}
-            </span>
+    <>
+      {compact && (
+        <div className="speakerOverview">
+          {last && (
+            <button className={speakerColor(last)} onClick={() => edit(last)}>
+              <Avatar name={speaker(m, last)} />
+              <span>
+                <small>{tr('Son konuşan', 'Last speaker')}</small>
+                {speaker(m, last)}
+              </span>
+            </button>
+          )}
+          <button aria-expanded={expanded} onClick={() => expand(!expanded)}>
+            {expanded
+              ? tr('Gizle', 'Hide')
+              : tr('Katılımcılar', 'Participants')}{' '}
+            ({totals.length})
           </button>
-        );
-      })}
-      {source !== 'mic' && (
-        <div className="voicePerson neutralVoice systemVoice">
-          <Avatar name="" />
-          <span className="voiceName">{msg('Uzak ses')}</span>
-          <span className="voiceMeta">
-            <Meter channel="System" />
-          </span>
         </div>
       )}
-    </div>
+      <div
+        className={
+          'voiceStrip' +
+          (compact ? (expanded ? ' allPeople' : ' compactPeople') : '')
+        }
+        aria-label={msg('Konuşmacılar')}
+      >
+        {totals.map(([id, ms]) => {
+          const name = speaker(m, id);
+          const isMic = id === mic && source !== 'sck';
+          return (
+            <button
+              type="button"
+              key={id}
+              className={'voicePerson ' + speakerColor(id)}
+              aria-label={name + msg(' · Düzenle')}
+              title={name + ' · ' + time(ms) + msg(' · Düzenle')}
+              onClick={() => edit(id)}
+            >
+              <Avatar
+                name={name}
+                flash={
+                  recent?.speaker_id === id
+                    ? recent.start_ms + '-' + recent.end_ms
+                    : undefined
+                }
+              />
+              <span className="voiceName">{name}</span>
+              <span className="voiceMeta">
+                {isMic && <Meter channel="Mic" />}
+                {time(ms)}
+              </span>
+            </button>
+          );
+        })}
+        {source !== 'mic' && (
+          <div className="voicePerson neutralVoice systemVoice">
+            <Avatar name="" />
+            <span className="voiceName">{msg('Uzak ses')}</span>
+            <span className="voiceMeta">
+              <Meter channel="System" />
+            </span>
+          </div>
+        )}
+      </div>
+    </>
   );
 }
 
@@ -174,7 +206,7 @@ export const LiveLine = memo(function LiveLine({
     <div
       id={'line-' + index}
       className={
-        'voiceLine ' + color(line.speaker_id) + (match ? ' match' : '')
+        'voiceLine ' + speakerColor(line.speaker_id) + (match ? ' match' : '')
       }
     >
       <Avatar name={name} />

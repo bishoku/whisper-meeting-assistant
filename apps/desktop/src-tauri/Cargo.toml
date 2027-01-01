@@ -1,6 +1,6 @@
 [package]
 name = "whisper-meeting-assistant"
-version = "0.4.0"
+version = "0.5.0"
 edition = "2021"
 
 [lib]
@@ -44,5 +44,6 @@ full = ["diarization", "screencapturekit"]
 
 
 [target.'cfg(target_os = "macos")'.dependencies]
+ort = { version = "=2.0.0-rc.13", features = ["coreml"] }
 security-framework = "3.7"
 objc2-app-kit = { version = "0.3.2", default-features = false, features = ["NSRunningApplication", "NSWorkspace"] }

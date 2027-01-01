@@ -1,0 +1,9 @@
+NVIDIA Nemotron 3 Diarization, https://huggingface.co/nvidia/Nemotron-3-Diarization
+Core ML conversion by Fluid Inference (Fast32 FP16 monolithic/v2).
+https://huggingface.co/FluidInference/nemotron-3-diarization-coreml/tree/25a90f97f254428d4b30374b76af9c74fdee8327
+Model materials distributed under OpenMDW 1.1 (LICENSE).
+
+Swift runtime adapted from FluidAudio by Fluid Inference, Apache License 2.0.
+https://github.com/FluidInference/FluidAudio/tree/07346bf506b60968f88054d58d21e2e0fd66417a
+Only the local Nemotron 3 runtime and its shared helpers are included.
+The model download and cache loaders have been removed. See FluidAudio-LICENSE.

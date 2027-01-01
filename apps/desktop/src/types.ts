@@ -48,13 +48,14 @@ export interface RecordingTranscript {
 }
 
 export interface MeetingData {
+  marks?: number[];
   memoryOff?: boolean;
   links?: string[];
   language?: 'tr'|'en';
   title: string;
   createdAt: string;
   durationMs: number;
-  source: AudioSource;
+  source: AudioSource | 'import';
   sourceName: string;
   segments: RecordingTranscriptSegment[];
   names: Record<string, string>;

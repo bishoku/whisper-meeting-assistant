@@ -5527,7 +5527,7 @@ dependencies = [
 
 [[package]]
 name = "whisper-meeting-assistant"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "cpal",
  "flate2",

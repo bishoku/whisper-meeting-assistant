@@ -15,9 +15,9 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-use log::{error, info};
 #[cfg(any(feature = "diarization", feature = "vad"))]
 use log::warn;
+use log::{error, info};
 use tauri::{AppHandle, Emitter, Runtime};
 
 use crate::asr_backend::AsrBackend;
@@ -74,8 +74,7 @@ pub fn run_batch_transcription<R: Runtime>(
     #[cfg(feature = "diarization")] diarization: Arc<
         Mutex<Option<crate::diarization::pipeline::DiarizationPipeline>>,
     >,
-    #[cfg(feature = "vad")]
-    vad_model_path: Option<String>,
+    #[cfg(feature = "vad")] vad_model_path: Option<String>,
     app_handle: &AppHandle<R>,
 ) -> Result<RecordingTranscript> {
     let wall_start = Instant::now();
@@ -86,6 +85,67 @@ pub fn run_batch_transcription<R: Runtime>(
 
     // ── 1. Load WAV file ──────────────────────────────────────────────────────
     let (all_samples, mic) = read_wav_as_f32(wav_path)?;
+    transcribe_samples(
+        &all_samples,
+        mic.as_deref(),
+        language,
+        backend,
+        #[cfg(feature = "diarization")]
+        diarization,
+        #[cfg(feature = "vad")]
+        vad_model_path,
+        wall_start,
+        WINDOW_SECS,
+        &|event| {
+            if let BatchProgress::Speech(p) = event {
+                let _ = app_handle.emit("whisper-core-recording-transcribe-progress", p);
+            }
+            true
+        },
+    )
+}
+
+pub enum BatchProgress {
+    Speech(RecordingTranscribeProgressPayload),
+    Speakers(f64),
+}
+
+/// Mono, 16 kHz. Returning false cancels at a window or speaker chunk boundary.
+pub fn transcribe_import(
+    samples: &[f32],
+    language: &str,
+    state: &crate::WhisperPluginState,
+    progress: &dyn Fn(BatchProgress) -> bool,
+) -> Result<RecordingTranscript> {
+    transcribe_samples(
+        samples,
+        None,
+        Some(language),
+        state.backend.clone(),
+        #[cfg(feature = "diarization")]
+        state.diarization.clone(),
+        #[cfg(feature = "vad")]
+        state.vad_model_path.lock().unwrap().clone(),
+        Instant::now(),
+        30,
+        progress,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn transcribe_samples(
+    all_samples: &[f32],
+    mic: Option<&[f32]>,
+    language: Option<&str>,
+    backend: Arc<Mutex<Option<Box<dyn AsrBackend>>>>,
+    #[cfg(feature = "diarization")] diarization: Arc<
+        Mutex<Option<crate::diarization::pipeline::DiarizationPipeline>>,
+    >,
+    #[cfg(feature = "vad")] vad_model_path: Option<String>,
+    wall_start: Instant,
+    window_secs: usize,
+    progress: &dyn Fn(BatchProgress) -> bool,
+) -> Result<RecordingTranscript> {
     let total_samples = all_samples.len();
     let duration_ms = (total_samples as f64 / SAMPLE_RATE as f64 * 1000.0) as u64;
     info!(
@@ -107,23 +167,25 @@ pub fn run_batch_transcription<R: Runtime>(
     // stereo imports retain the historical downmix behaviour.
     let tracks = if mic.is_some() { 2 } else { 1 };
     let raw_segments = transcribe_track(
-        &all_samples,
+        all_samples,
         language,
         &backend,
         #[cfg(feature = "vad")]
         &vad_model_path,
-        app_handle,
+        progress,
+        window_secs,
         0,
         tracks,
     )?;
     let mic_segments = match mic {
         Some(samples) => transcribe_track(
-            &samples,
+            samples,
             language,
             &backend,
             #[cfg(feature = "vad")]
             &vad_model_path,
-            app_handle,
+            progress,
+            window_secs,
             1,
             tracks,
         )?,
@@ -146,7 +208,9 @@ pub fn run_batch_transcription<R: Runtime>(
     let final_segments = {
         let mut diar_guard = diarization.lock().expect("diarization mutex poisoned");
         if let Some(pipeline) = diar_guard.as_mut() {
-            match pipeline.diarize_meeting(&all_samples) {
+            match pipeline
+                .diarize_with_progress(all_samples, |pct| progress(BatchProgress::Speakers(pct)))
+            {
                 Ok(speaker_segs) => {
                     info!(
                         "recording_worker: diarization returned {} speaker segments",
@@ -257,19 +321,19 @@ fn keep_window(seg: &mut TranscriptSegment, lo: i64, hi: i64) -> bool {
     true
 }
 
-fn transcribe_track<R: Runtime>(
+fn transcribe_track(
     all_samples: &[f32],
     language: Option<&str>,
     backend: &Arc<Mutex<Option<Box<dyn AsrBackend>>>>,
-    #[cfg(feature = "vad")]
-    vad_model_path: &Option<String>,
-    app_handle: &AppHandle<R>,
+    #[cfg(feature = "vad")] vad_model_path: &Option<String>,
+    progress: &dyn Fn(BatchProgress) -> bool,
+    window_secs: usize,
     track: usize,
     tracks: usize,
 ) -> Result<Vec<TranscriptSegment>> {
     let total_samples = all_samples.len();
     let duration_ms = (total_samples / 16) as u64;
-    let window_samples = WINDOW_SECS * SAMPLE_RATE as usize;
+    let window_samples = window_secs * SAMPLE_RATE as usize;
     let overlap_samples = OVERLAP_SECS * SAMPLE_RATE as usize;
     let step_samples = window_samples - overlap_samples;
 
@@ -301,7 +365,10 @@ fn transcribe_track<R: Runtime>(
         };
         // TinyASR performs its own segmentation, including quiet interjections.
         #[cfg(not(feature = "vad"))]
-        let utterances = [Utterance { start: 0, end: window.len() }];
+        let utterances = [Utterance {
+            start: 0,
+            end: window.len(),
+        }];
 
         for utterance in &utterances {
             let uttr_samples = &window[utterance.start..utterance.end];
@@ -371,14 +438,13 @@ fn transcribe_track<R: Runtime>(
         let fraction = (processed_ms as f64 / duration_ms.max(1) as f64).min(1.);
         let percent = (track as f64 + fraction) * 100. / tracks as f64;
         let processed_ms = (duration_ms as f64 * percent / 100.) as u64;
-        let _ = app_handle.emit(
-            "whisper-core-recording-transcribe-progress",
-            &RecordingTranscribeProgressPayload {
-                processed_ms,
-                total_ms: duration_ms,
-                percent,
-            },
-        );
+        if !progress(BatchProgress::Speech(RecordingTranscribeProgressPayload {
+            processed_ms,
+            total_ms: duration_ms,
+            percent,
+        })) {
+            return Err(WhisperError::InferenceFailed("Cancelled".into()));
+        }
 
         window_idx += 1;
         if window_end == total_samples {
@@ -492,7 +558,10 @@ fn extract_speech_utterances(
         let frame = &window[i * FRAME_SIZE..(i + 1) * FRAME_SIZE];
         let Ok(prob) = vad.predict(frame) else {
             // If the optional plugin filter fails, pass the original window through.
-            return vec![Utterance { start: 0, end: window.len() }];
+            return vec![Utterance {
+                start: 0,
+                end: window.len(),
+            }];
         };
 
         if prob >= THRESHOLD {

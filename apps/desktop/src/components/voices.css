@@ -10,7 +10,7 @@
 }
 .voiceSettings [role='alert'],
 .enroll [role='alert'] {
-  color: #ad3030;
+  color: light-dark(#ad3030, #ff9caa);
 }
 .profileItem,
 .voiceSuggestion {
@@ -18,7 +18,7 @@
   align-items: center;
   gap: 8px;
   border-radius: 12px;
-  background: #f5f6fd;
+  background: light-dark(#f5f6fd, #242c3e);
   padding: 9px 12px;
   overflow-wrap: anywhere;
 }

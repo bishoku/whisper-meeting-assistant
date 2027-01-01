@@ -8,6 +8,7 @@ pub(super) const MIN_SCORE: f32 = 0.60;
 const MARGIN: f32 = 0.12;
 pub(super) struct Model {
     session: Session,
+    fallback: Option<std::path::PathBuf>,
     fft: Arc<dyn Fft<f32>>,
     window: Vec<f32>,
     filters: Vec<(usize, usize, f32)>,
@@ -15,14 +16,47 @@ pub(super) struct Model {
 fn inference_error(_: impl std::fmt::Display) -> String {
     "voice.model".into()
 }
-impl Model {
-    pub fn load(file: &Path) -> Result<Self> {
-        let session = Session::builder()
-            .map_err(inference_error)?
-            .with_intra_threads(2)
-            .map_err(inference_error)?
-            .commit_from_file(file)
+fn session(file: &Path, cache: Option<&Path>) -> Result<Session> {
+    let mut builder = Session::builder()
+        .map_err(inference_error)?
+        .with_intra_threads(2)
+        .map_err(inference_error)?;
+    #[cfg(target_os = "macos")]
+    if let Some(cache) = cache {
+        use ort::ep::{
+            coreml::{ComputeUnits, ModelFormat},
+            CoreML,
+        };
+        std::fs::create_dir_all(cache).map_err(inference_error)?;
+        // MLProgram produced NaNs for these dynamic inputs in the M5 benchmark.
+        let ep = CoreML::default()
+            .with_compute_units(ComputeUnits::CPUAndGPU)
+            .with_model_format(ModelFormat::NeuralNetwork)
+            .with_model_cache_dir(cache.to_string_lossy())
+            .build()
+            .error_on_failure();
+        builder = builder
+            .with_execution_providers([ep])
             .map_err(inference_error)?;
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = cache;
+    builder.commit_from_file(file).map_err(inference_error)
+}
+
+impl Model {
+    pub fn load(file: &Path, cache: Option<&Path>) -> Result<Self> {
+        let accelerated = cache.filter(|_| cfg!(target_os = "macos")).and_then(|dir| {
+            session(file, Some(dir))
+                .map_err(|_| {
+                    log::warn!("WeSpeaker CoreML unavailable, using CPU");
+                })
+                .ok()
+        });
+        let (session, fallback) = match accelerated {
+            Some(model) => (model, Some(file.to_owned())),
+            None => (session(file, None)?, None),
+        };
         let mut filters = Vec::new();
         let mel = |f: f32| (1. + f / 700.).ln();
         for bin in 0..256 {
@@ -40,6 +74,7 @@ impl Model {
             .collect();
         Ok(Self {
             session,
+            fallback,
             filters,
             window,
             fft: FftPlanner::new().plan_fft_forward(512),
@@ -77,12 +112,27 @@ impl Model {
         for (i, v) in features.iter_mut().enumerate() {
             *v -= (sums[i % 80] / rows as f64) as f32
         }
-        let input = Tensor::from_array(([1, rows, 80], features)).map_err(inference_error)?;
+        // Retry the same features once, including non-finite/invalid vectors.
+        // Stay on CPU for subsequent samples in this session.
+        match self.infer(rows, &features) {
+            Err(_) if self.fallback.is_some() => {
+                log::warn!("WeSpeaker CoreML prediction failed, retrying on CPU");
+                self.session = session(self.fallback.as_ref().unwrap(), None)?;
+                self.fallback = None;
+                self.infer(rows, &features)
+            }
+            result => result,
+        }
+    }
+    fn infer(&mut self, rows: usize, features: &[f32]) -> Result<Vector> {
+        let input =
+            Tensor::from_array(([1, rows, 80], features.to_vec())).map_err(inference_error)?;
         let outputs = self
             .session
             .run(ort::inputs!["feats"=>input])
             .map_err(inference_error)?;
-        let (_, v) = outputs[0]
+        let output = outputs.values().next().ok_or("voice.model")?;
+        let (_, v) = output
             .try_extract_tensor::<f32>()
             .map_err(inference_error)?;
         normalize(v.to_vec())

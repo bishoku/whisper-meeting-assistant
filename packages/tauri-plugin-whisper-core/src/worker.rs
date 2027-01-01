@@ -95,6 +95,7 @@ pub fn run_worker<R: Runtime>(
             if session.write_error.is_none() {
                 if let Err(e) = session.write_audio(channel, &data, end) {
                     session.write_error = Some(e.to_string());
+                    let _ = app_handle.emit("capture-failed", "Disk");
                 }
             }
         }
@@ -235,6 +236,8 @@ fn process_utterance<R: Runtime>(
         app_handle,
         start,
         #[cfg(feature = "diarization")]
+        None,
+        #[cfg(feature = "diarization")]
         diarization,
     );
 }
@@ -246,6 +249,7 @@ fn emit_segments<R: Runtime>(
     channel: AudioChannel,
     app_handle: &AppHandle<R>,
     start: Instant,
+    #[cfg(feature = "diarization")] decoder_start: Option<i64>,
     #[cfg(feature = "diarization")] diarization: &Arc<
         Mutex<Option<crate::diarization::pipeline::DiarizationPipeline>>,
     >,
@@ -278,8 +282,8 @@ fn emit_segments<R: Runtime>(
     );
 
     // Speaker attribution:
-    // If Mic: speaker is 100% "Sen" (You) without running Sortformer
-    // If System: run Sortformer diarization if loaded, else "Katılımcı"
+    // If Mic: speaker is 100% "Sen" (You) without running diarization
+    // If System: use speaker timeline if loaded, else "Katılımcı"
     let mut diarized_segments = Vec::new();
 
     match channel {
@@ -299,7 +303,11 @@ fn emit_segments<R: Runtime>(
             {
                 let mut diar_guard = diarization.lock().expect("diarization mutex poisoned");
                 if let Some(pipeline) = diar_guard.as_mut() {
-                    if let Ok(spk_segs) = pipeline.diarize(samples).map_err(|e| log::warn!("Sortformer: {e}")) {
+                    let speakers = decoder_start
+                        .and_then(|from| pipeline.interval(from, from + samples.len().div_ceil(16) as i64))
+                        .map(Ok)
+                        .unwrap_or_else(|| pipeline.diarize(samples));
+                    if let Ok(spk_segs) = speakers.map_err(|e| log::warn!("Diarization: {e}")) {
                         let merged = crate::diarization::merger::merge(&segments, &spk_segs);
                         let tap = app_handle.try_state::<crate::state::SpeakerTap>();
                         for m in merged {
@@ -379,6 +387,7 @@ fn clock_handles_late_start_jitter_and_source_gap() {
 
 // Visual feedback only. This never gates audio or changes decoder input.
 struct LevelMeter {
+    last_sent: Instant,
     since: Instant,
     energy: f64,
     count: usize,
@@ -387,7 +396,7 @@ struct LevelMeter {
 
 impl LevelMeter {
     fn new() -> Self {
-        Self { since: Instant::now(), energy: 0.0, count: 0, last: 0 }
+        Self { last_sent: Instant::now(), since: Instant::now(), energy: 0.0, count: 0, last: 0 }
     }
 
     fn push(&mut self, samples: &[f32], now: Instant) -> Option<u8> {
@@ -401,7 +410,10 @@ impl LevelMeter {
         self.count = 0;
         self.since = now;
         let level = ((rms * 100.0).ln_1p() * 32.0).round().clamp(0.0, 100.0) as u8;
-        let changed = level != 0 || self.last != 0;
+        // A silent heartbeat distinguishes quiet input from a stalled source.
+        let changed = level != 0 || self.last != 0 ||
+            now.duration_since(self.last_sent) >= Duration::from_secs(2);
+        if changed { self.last_sent = now; }
         self.last = level;
         changed.then_some(level)
     }
@@ -417,6 +429,8 @@ fn meter_is_rate_limited_and_returns_to_idle() {
     assert_eq!(meter.push(&[0.0; 160], at(200)), Some(0));
     assert_eq!(meter.push(&[0.0; 160], at(300)), None);
     assert_eq!(meter.push(&[1.0; 160], at(400)), Some(100));
+    assert_eq!(meter.push(&[0.; 160], at(500)), Some(0));
+    assert_eq!(meter.push(&[0.; 160], at(2500)), Some(0));
 }
 
 struct ChannelStream<'m> {
@@ -425,6 +439,10 @@ struct ChannelStream<'m> {
     history: VecDeque<f32>,
     frames: usize,
     clock: SegmentClock,
+    pending: VecDeque<TranscriptSegment>,
+    partial: String,
+    #[cfg(feature = "diarization")]
+    failed: bool,
 }
 
 impl<'m> ChannelStream<'m> {
@@ -435,6 +453,10 @@ impl<'m> ChannelStream<'m> {
             history: VecDeque::new(),
             frames: 0,
             clock: SegmentClock::default(),
+            pending: VecDeque::new(),
+            partial: String::new(),
+            #[cfg(feature = "diarization")]
+            failed: false,
         }
     }
     fn process<R: Runtime>(
@@ -455,47 +477,84 @@ impl<'m> ChannelStream<'m> {
             self.clock.observe(self.frames, data.len(), end_ms);
             self.history.extend(data);
             self.frames += data.len();
-            let extra = self.history.len().saturating_sub(32 * 16000);
+            let extra = self.history.len().saturating_sub(36 * 16000);
             self.history.drain(..extra);
             self.decoder.push(data)
         } else {
             self.decoder.finish()
         };
+        // Feed every remote sample, even during silence. A decoder commit may
+        // arrive before the speaker model has completed its right context.
+        #[cfg(feature = "diarization")]
+        let ready = if channel == AudioChannel::System && !self.failed {
+            let mut guard = diarization.lock().expect("diarization mutex poisoned");
+            if let Some(pipe) = guard.as_mut() {
+                match pipe.feed(pcm.unwrap_or_default(), pcm.is_none()) {
+                    Ok(Some(through)) if pcm.is_some() => through,
+                    Ok(_) => i64::MAX,
+                    Err(e) => {
+                        self.failed = true;
+                        error!("Live speaker attribution failed: {e}");
+                        let _ = app.emit("whisper-core-diarization-failed", ());
+                        i64::MAX
+                    }
+                }
+            } else { i64::MAX }
+        } else { i64::MAX };
+        #[cfg(not(feature = "diarization"))]
+        let ready = i64::MAX;
+
+        let mut changed = !events.is_empty();
         for event in events {
             match event {
-                StreamEvent::Partial(text) => {
-                    let _=app.emit("whisper-core-partial-result",serde_json::json!({
-                        "text":text,"channel":channel,"segment_index":0,"start_ms":end_ms,"end_ms":end_ms,"is_partial":true
-                    }));
-                }
-                StreamEvent::Commit(mut segment) => {
-                    let first = self.frames - self.history.len();
-                    let begin = ((segment.start_ms.max(0) as usize) * 16).clamp(first, self.frames);
-                    let end = ((segment.end_ms.max(0) as usize) * 16).clamp(begin, self.frames);
-                    let audio: Vec<_> = self
-                        .history
-                        .range(begin - first..end - first)
-                        .copied()
-                        .collect();
-                    let shift = (begin / 16) as i64;
-                    segment.start_ms -= shift;
-                    segment.end_ms -= shift;
-                    for w in &mut segment.words {
-                        w.start_ms -= shift;
-                        w.end_ms -= shift;
-                    }
-                    emit_segments(
-                        vec![segment],
-                        &audio,
-                        self.clock.offset(shift) + shift,
-                        channel,
-                        app,
-                        start,
-                        #[cfg(feature = "diarization")]
-                        diarization,
-                    );
+                StreamEvent::Partial(text) => self.partial = text,
+                StreamEvent::Commit(segment) => {
+                    self.partial.clear();
+                    self.pending.push_back(segment);
                 }
             }
+        }
+        while self.pending.front().is_some_and(|s| s.end_ms <= ready) {
+            let mut segment = self.pending.pop_front().unwrap();
+            changed = true;
+            let first = self.frames - self.history.len();
+            let begin = ((segment.start_ms.max(0) as usize) * 16).clamp(first, self.frames);
+            let end = ((segment.end_ms.max(0) as usize) * 16).clamp(begin, self.frames);
+            let audio: Vec<_> = self
+                .history
+                .range(begin - first..end - first)
+                .copied()
+                .collect();
+            let shift = (begin / 16) as i64;
+            segment.start_ms -= shift;
+            segment.end_ms -= shift;
+            for w in &mut segment.words {
+                w.start_ms -= shift;
+                w.end_ms -= shift;
+            }
+            emit_segments(
+                vec![segment],
+                &audio,
+                self.clock.offset(shift) + shift,
+                channel,
+                app,
+                start,
+                #[cfg(feature = "diarization")]
+                Some(shift),
+                #[cfg(feature = "diarization")]
+                diarization,
+            );
+        }
+        // Keep the text visible while waiting. Only finalized segments reach
+        // the archive, assistant or the voice profile sampler.
+        if changed {
+            let text = self.pending.iter().map(|s| s.text.trim())
+                .chain([self.partial.trim()]).filter(|s| !s.is_empty())
+                .collect::<Vec<_>>().join(" ");
+            let _ = app.emit("whisper-core-partial-result", serde_json::json!({
+                "text":text,"channel":channel,"segment_index":0,"start_ms":end_ms,
+                "end_ms":end_ms,"is_partial":true
+            }));
         }
     }
 }

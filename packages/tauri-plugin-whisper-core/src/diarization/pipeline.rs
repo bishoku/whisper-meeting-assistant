@@ -10,33 +10,173 @@ pub struct SpeakerSegment {
     pub confidence: f32,
 }
 
-/// Model sessions can be reused, but speaker slots only belong to one meeting.
-pub struct DiarizationPipeline {
-    model: Sortformer,
-    live: History,
+/// Implementations receive continuous 16 kHz mono PCM. Return a speaker slot
+/// for each completed 10 ms frame, or -1 for silence. Empty input may flush.
+pub trait StreamingDiarizer: Send {
+    fn reset(&mut self);
+    fn push(&mut self, pcm: &[f32], finish: bool) -> Result<Vec<i8>>;
 }
+
+enum Engine {
+    Sortformer {
+        model: Box<Sortformer>,
+        live: History,
+    },
+    Continuous {
+        model: Box<dyn StreamingDiarizer>,
+        timeline: Timeline,
+    },
+}
+
+#[derive(Default)]
+struct Timeline {
+    frames: usize,
+    turns: std::collections::VecDeque<SpeakerSegment>,
+}
+
+impl Timeline {
+    fn append(&mut self, labels: &[i8]) {
+        for &label in labels {
+            let start_ms = self.frames as i64 * 10;
+            self.frames += 1;
+            if label < 0 {
+                continue;
+            }
+            let speaker_id = label as usize;
+            if let Some(last) = self
+                .turns
+                .back_mut()
+                .filter(|last| last.end_ms == start_ms && last.speaker_id == speaker_id)
+            {
+                last.end_ms += 10;
+            } else {
+                self.turns.push_back(SpeakerSegment {
+                    speaker_id,
+                    start_ms,
+                    end_ms: start_ms + 10,
+                    confidence: 1.0,
+                });
+            }
+        }
+    }
+
+    fn interval(&self, start: i64, end: i64) -> Vec<SpeakerSegment> {
+        self.turns
+            .iter()
+            .filter(|t| t.end_ms > start && t.start_ms < end)
+            .map(|t| SpeakerSegment {
+                start_ms: t.start_ms.max(start) - start,
+                end_ms: t.end_ms.min(end) - start,
+                ..t.clone()
+            })
+            .collect()
+    }
+}
+
+pub struct DiarizationPipeline(Engine);
+
 impl DiarizationPipeline {
     pub fn new(dir: &Path) -> Result<Self> {
-        Ok(Self {
-            model: Sortformer::load(dir)?,
+        Ok(Self(Engine::Sortformer {
+            model: Box::new(Sortformer::load(dir)?),
             live: History::default(),
+        }))
+    }
+
+    pub fn streaming(model: impl StreamingDiarizer + 'static) -> Self {
+        Self(Engine::Continuous {
+            model: Box::new(model),
+            timeline: Timeline::default(),
         })
     }
+
     pub fn reset(&mut self) {
-        self.live = History::default();
+        match &mut self.0 {
+            Engine::Sortformer { live, .. } => *live = History::default(),
+            Engine::Continuous { model, timeline } => {
+                model.reset();
+                *timeline = Timeline::default();
+            }
+        }
     }
-    /// Live timestamps are relative to the submitted audio, like ASR words.
+
+    // Absolute decoder time, independent of the recorder clock. Keep more
+    // history than the 32 s decoder window plus the streaming lookahead.
+    pub fn feed(&mut self, pcm: &[f32], finish: bool) -> Result<Option<i64>> {
+        let Engine::Continuous { model, timeline } = &mut self.0 else {
+            return Ok(None);
+        };
+        let labels = model.push(pcm, finish)?;
+        timeline.append(&labels);
+        let ready = timeline.frames as i64 * 10;
+        while timeline
+            .turns
+            .front()
+            .is_some_and(|turn| turn.end_ms < ready - 40_000)
+        {
+            timeline.turns.pop_front();
+        }
+        Ok(Some(ready))
+    }
+
+    pub fn interval(&self, start: i64, end: i64) -> Option<Vec<SpeakerSegment>> {
+        match &self.0 {
+            Engine::Continuous { timeline, .. } => Some(timeline.interval(start, end)),
+            _ => None,
+        }
+    }
+
     pub fn diarize(&mut self, pcm: &[f32]) -> Result<Vec<SpeakerSegment>> {
-        self.model.run(pcm, &mut self.live)
+        match &mut self.0 {
+            Engine::Sortformer { model, live } => model.run(pcm, live),
+            Engine::Continuous { .. } => self.diarize_meeting(pcm),
+        }
     }
+
     pub fn diarize_meeting(&mut self, pcm: &[f32]) -> Result<Vec<SpeakerSegment>> {
-        self.model.run(pcm, &mut History::default())
+        self.diarize_with_progress(pcm, |_| true)
+    }
+
+    pub(crate) fn diarize_with_progress(
+        &mut self,
+        pcm: &[f32],
+        progress: impl Fn(f64) -> bool,
+    ) -> Result<Vec<SpeakerSegment>> {
+        match &mut self.0 {
+            Engine::Sortformer { model, .. } => model.run(pcm, &mut History::default()),
+            Engine::Continuous { model, .. } => {
+                model.reset();
+                let mut full = Timeline::default();
+                for (i, chunk) in pcm.chunks(16000).enumerate() {
+                    if !progress(100.0 * (i * 16000) as f64 / pcm.len() as f64) {
+                        return Err(crate::WhisperError::InferenceFailed("Cancelled".into()));
+                    }
+                    full.append(&model.push(chunk, false)?);
+                }
+                full.append(&model.push(&[], true)?);
+                Ok(full.interval(0, pcm.len().div_ceil(16) as i64))
+            }
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn timeline_keeps_silence_and_clips_to_local_time() {
+        let mut timeline = Timeline::default();
+        timeline.append(&[7, 7, -1, 7]);
+        timeline.append(&[7, 0, 0]);
+        let turns = timeline.interval(5, 65);
+        let times: Vec<_> = turns
+            .iter()
+            .map(|t| (t.speaker_id, t.start_ms, t.end_ms))
+            .collect();
+        assert_eq!(times, [(7, 0, 15), (7, 25, 45), (0, 45, 60)]);
+        assert!(timeline.interval(20, 30).is_empty());
+    }
 
     // Point SORTFORMER_FIXTURES at a 16 kHz PCM16 test set with aba.wav
     // (A 11s, B 6s, A 11s) and three.wav (A B C B A C).

@@ -161,9 +161,18 @@ test('pausing discards late results and prevents a final request', async () => {
 test('cumulative analysis keeps long fields and all decisions but only three questions', () => {
   const text = 'Toplantı '.repeat(900);
   const actions = Array.from({ length: 60 }, (_, i) => ({
-    text: text + i, owner: text, due: text, at: 0,
+    text: text + i,
+    owner: text,
+    due: text,
+    at: 0,
   }));
-  const raw = { summary: text, closing: text, actions, decisions: actions, questions: actions };
+  const raw = {
+    summary: text,
+    closing: text,
+    actions,
+    decisions: actions,
+    questions: actions,
+  };
   const state = parseAnalysis(JSON.stringify(raw), new Set([0]), []);
   assert.equal(state.summary, text.trim());
   assert.equal(state.closing, text.trim());
@@ -172,4 +181,26 @@ test('cumulative analysis keeps long fields and all decisions but only three que
   assert.equal(state.actions[59].owner, text.trim());
   assert.equal(state.actions[59].due, text.trim());
   assert.equal(state.questions.length, 3);
+});
+
+test('stopping a live question ignores late replies and permits another question', async () => {
+  let resolve;
+  const session = fixture(
+    () =>
+      new Promise((done) => {
+        resolve = done;
+      }),
+  );
+  const m = meeting(line(1));
+  const pending = session.run(m, 'chat', 'First');
+  assert.equal(session.chatting, true);
+  session.cancelChat();
+  resolve({ text: 'Late reply', tokens: 5 });
+  await pending;
+  assert.equal(session.chat.length, 0);
+  assert.equal(session.chatting, false);
+  const next = session.run(m, 'chat', 'Second');
+  resolve({ text: 'New reply', tokens: 5 });
+  await next;
+  assert.equal(session.chat[0].answer, 'New reply');
 });

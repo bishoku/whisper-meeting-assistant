@@ -378,8 +378,10 @@ export const en = {
   'Özel kelimeler': 'Custom vocabulary',
   'İsimleri ve terimleri virgülle ayır': 'Separate names and terms with commas',
   'Konuşmacı ayrımı': 'Speaker separation',
-  'Sortformer · En fazla 4 uzak konuşmacı':
-    'Sortformer · Up to 4 remote speakers',
+  'Konuşmacı ayrımı durdu. Transkripsiyon devam ediyor.':
+    'Speaker identification stopped. Transcription continues.',
+  'Nemotron 3 · En fazla 8 uzak konuşmacı':
+  'Nemotron 3 · Up to 8 remote speakers',
   'Kaydet ve uygula': 'Save and apply',
   'Analiz kaydedilemedi. ': 'Could not save analysis. ',
   'Geçici kayıt yazılamadı. ': 'Could not save temporary recording. ',

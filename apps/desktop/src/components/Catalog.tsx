@@ -1,11 +1,12 @@
 import { tr } from '../services/memory';
 import { msg, locale } from '../i18n';
-import { useMemo, useState } from 'react';
+import { useEffect, useRef, useMemo, useState } from 'react';
 import {
   Star,
   Plus,
   Search,
   Settings2,
+  ListChecks,
   ListFilter,
   MessagesSquare,
   FileAudio,
@@ -36,15 +37,54 @@ function group(m: Meeting) {
   now.setDate(now.getDate() - 1);
   return d === now.toDateString() ? msg('Dün') : msg('Daha önce');
 }
+export function filterMeetings(
+  items: Meeting[],
+  query: string,
+  filter = 'Tümü',
+  favorites = false,
+  selectedTag = '',
+) {
+  const q = query.trim().toLocaleLowerCase(locale());
+  const matches = (s: string) => s.toLocaleLowerCase(locale()).includes(q);
+  return items.flatMap((m) => {
+    if (
+      (favorites && !m.data.favorite) ||
+      (selectedTag && !m.data.tags?.some((t) => keyOf(t) === selectedTag)) ||
+      (filter === 'Sesli' && !hasAudio(m)) ||
+      (filter === 'Bekleyen' && !pending(m))
+    )
+      return [];
+    const i = q ? m.data.segments.findIndex((s) => matches(s.text)) : -1;
+    if (
+      i < 0 &&
+      !matches(m.data.title) &&
+      !m.data.tags?.some(matches) &&
+      !speakers(m).some((id) => matches(speaker(m, id)))
+    )
+      return [];
+    return [{ m, i, label: group(m) }];
+  });
+}
 export function Catalog({
+  hidden,
   h,
   open,
   choose,
 }: {
+  hidden: boolean;
   h: ReturnType<typeof useMeetings>;
-  open: (mode: 'settings' | 'all' | 'memory') => void;
+  open: (mode: 'bulk' | 'settings' | 'all' | 'memory') => void;
   choose: (id: string, i?: number) => void;
 }) {
+  const list = useRef<HTMLDivElement>(null);
+  const wasHidden = useRef(false);
+  useEffect(() => {
+    if (wasHidden.current && !hidden && !h.live)
+      list.current
+        ?.querySelector<HTMLButtonElement>('.item.active')
+        ?.focus({ preventScroll: true });
+    wasHidden.current = hidden;
+  }, [hidden, h.live]);
   const [query, search] = useState('');
   const [expanded, expand] = useState(false);
   const [filter, set] = useState('Tümü');
@@ -52,30 +92,12 @@ export function Catalog({
   const [tag, pick] = useState('');
   const tags = tagsOf(h.items);
   const selectedTag = tags.some((t) => keyOf(t) === tag) ? tag : '';
-  const results = useMemo(() => {
-    const q = query.trim().toLocaleLowerCase(locale());
-    const matches = (s: string) => s.toLocaleLowerCase(locale()).includes(q);
-    return h.items.flatMap((m) => {
-      if (
-        (favorites && !m.data.favorite) ||
-        (selectedTag && !m.data.tags?.some((t) => keyOf(t) === selectedTag)) ||
-        (filter === 'Sesli' && !hasAudio(m)) ||
-        (filter === 'Bekleyen' && !pending(m))
-      )
-        return [];
-      const i = q ? m.data.segments.findIndex((s) => matches(s.text)) : -1;
-      if (
-        i < 0 &&
-        !matches(m.data.title) &&
-        !m.data.tags?.some(matches) &&
-        !speakers(m).some((id) => matches(speaker(m, id)))
-      )
-        return [];
-      return [{ m, i, label: group(m) }];
-    });
-  }, [query, filter, h.items, favorites, selectedTag, locale()]);
+  const results = useMemo(
+    () => filterMeetings(h.items, query, filter, favorites, selectedTag),
+    [query, filter, h.items, favorites, selectedTag, locale()],
+  );
   return (
-    <aside>
+    <aside hidden={hidden}>
       <div className="brand">
         <img
           src="./whisper.svg"
@@ -100,7 +122,7 @@ export function Catalog({
         onClick={() => open('memory')}
       >
         <MessagesSquare />
-        {tr('Arşivde ara ve sor', 'Search & ask archive')}
+        {tr('Arşivi keşfet', 'Explore archive')}
       </button>
       <div className="catalogSearch">
         <label className="search">
@@ -108,7 +130,7 @@ export function Catalog({
           <input
             type="search"
             aria-label={msg('Toplantılarda ara')}
-            placeholder={msg('Toplantılarda ara')}
+            placeholder={tr('Listede ara', 'Filter meetings')}
             value={query}
             onChange={(e) => search(e.target.value)}
           />
@@ -174,7 +196,7 @@ export function Catalog({
           ×
         </button>
       )}
-      <div className="list">
+      <div ref={list} className="list">
         {results.map(({ m, i, label }, j) => {
           const seg = m.data.segments[i];
           return (
@@ -241,6 +263,14 @@ export function Catalog({
         <button disabled={h.locked} onClick={() => open('settings')}>
           <Settings2 />
           {msg('Ayarlar')}
+        </button>
+        <button
+          disabled={h.locked || !h.items.length}
+          title={tr('Toplu işlemler', 'Bulk actions')}
+          aria-label={tr('Toplu işlemler', 'Bulk actions')}
+          onClick={() => open('bulk')}
+        >
+          <ListChecks />
         </button>
       </footer>
     </aside>

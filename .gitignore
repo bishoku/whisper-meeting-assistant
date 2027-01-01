@@ -99,3 +99,5 @@ recordings/
 
 /apps/desktop/src-tauri/resources/memory/*.onnx*
 /apps/desktop/src-tauri/resources/memory/tokenizer.json*
+/apps/desktop/src-tauri/resources/nemotron/*.mlmodelc/
+/apps/desktop/src-tauri/resources/nemotron/*.bin*

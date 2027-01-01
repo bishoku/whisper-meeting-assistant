@@ -6,7 +6,8 @@ import type { Provider } from '../components/Notes';
 import type { Meeting, RecordingTranscriptSegment as Segment } from '../types';
 import { speaker } from './meetingStorage';
 
-const legacyPrompt = 'Act as a real-time meeting assistant. Track the objective and progress, distinguish confirmed decisions from proposals, and identify unresolved questions, risks and contradictions. Do not invent evidence. Remove issues that have been resolved. Suggest at most three specific, useful questions. Keep output short and actionable.';
+const legacyPrompt =
+  'Act as a real-time meeting assistant. Track the objective and progress, distinguish confirmed decisions from proposals, and identify unresolved questions, risks and contradictions. Do not invent evidence. Remove issues that have been resolved. Suggest at most three specific, useful questions. Keep output short and actionable.';
 export const defaults = {
   providerId: '',
   interval: 60,
@@ -232,6 +233,18 @@ export class Session {
   private pending?: Promise<void>;
   private revision = 0;
   private stopping = false;
+  private chatController?: AbortController;
+  get chatting() {
+    return !!this.chatController;
+  }
+  get referenceCount() {
+    return this.related.length;
+  }
+  cancelChat() {
+    if (!this.chatController) return;
+    this.revision++;
+    this.chatController.abort();
+  }
   private language?: string;
   private related: ReturnType<typeof contextFor>;
   constructor(
@@ -266,9 +279,11 @@ export class Session {
   }
   hide(text: string) {
     this.hidden.push(text);
-    if (this.snapshot)
+    if (this.snapshot) {
+      this.snapshot = { ...this.snapshot };
       for (const k of groups)
         this.snapshot[k] = this.snapshot[k].filter((p) => p.text !== text);
+    }
     this.changed();
   }
   stopTimer() {
@@ -327,6 +342,7 @@ export class Session {
       ...(asking ? { question, conversation: this.chat.slice(-5) } : {}),
     };
     const user = JSON.stringify(payload);
+    if (asking) this.chatController = new AbortController();
     this.startedAt = Date.now();
     this.busy = asking
       ? msg('Yanıt hazırlanıyor…')
@@ -347,7 +363,7 @@ export class Session {
         };
         const { text, tokens, estimated } = await (this.call
           ? this.call(input)
-          : llm<Reply>(input, undefined, (t) => {
+          : llm<Reply>(input, this.chatController?.signal, (t) => {
               if (this.revision === revision) {
                 this.streaming = t;
                 this.changed();
@@ -389,6 +405,7 @@ export class Session {
         if (this.revision === revision) this.error = errorMessage(e);
       }
     })().finally(() => {
+      this.chatController = undefined;
       this.elapsed = (Date.now() - this.startedAt) / 1000;
       this.streaming = '';
       this.busy = '';

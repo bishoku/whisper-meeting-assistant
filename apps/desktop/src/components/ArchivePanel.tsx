@@ -1,3 +1,4 @@
+import { ChatComposer, useChatScroll } from './ChatComposer';
 import { tr } from '../services/memory';
 import { toolMarkup, toolFailure } from '../services/toolReply';
 import { errorMessage, msg, locale } from '../i18n';
@@ -5,7 +6,6 @@ import { useEffect, useState, useRef } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import {
   PanelRightClose,
-  Send,
   Sparkles,
   Trash2,
   NotebookPen,
@@ -76,7 +76,7 @@ export function ArchivePanel({
   const [mode, setMode] = useState<Mode>('auto');
   const [notes, setNotes] = useState(false);
   const [turns, setTurns] = useState<Turn[]>([]);
-  const questionBox = useRef<HTMLInputElement>(null);
+  const questionBox = useRef<HTMLTextAreaElement>(null);
   const [question, setQuestion] = useState('');
   const [streaming, stream] = useState('');
   const [busy, status] = useState(msg('Sohbet yükleniyor…'));
@@ -87,7 +87,7 @@ export function ArchivePanel({
   const [elapsed, tick] = useState(0);
   const [retry, keep] = useState<Turn>();
   const controller = useRef<AbortController>();
-  const feed = useRef<HTMLDivElement>(null);
+
   const snapshot = m.snapshot;
   const saving = a.saving.includes(m.id);
   const disabled = !!busy || locked;
@@ -110,11 +110,12 @@ export function ArchivePanel({
       controller.current?.abort();
     };
   }, [m.id]);
-  useEffect(() => {
-    if (feed.current)
-      feed.current.scrollTop =
-        tab === 2 || !snapshot ? feed.current.scrollHeight : 0;
-  }, [turns.length, tab, streaming, snapshot]);
+  const scroll = useChatScroll(
+    tab === 2 || !snapshot,
+    String(tab),
+    streaming,
+    turns.length,
+  );
   function reset() {
     ask('');
     fail('');
@@ -173,8 +174,15 @@ export function ArchivePanel({
           control.signal,
           stream,
         );
-        if (!control.signal.aborted) await store(turn);
+        if (!control.signal.aborted) {
+          controller.current = undefined;
+          await store(turn);
+        }
+      } catch (e) {
+        if (!control.signal.aborted) throw e;
+        notify(tr('Yanıt durduruldu.', 'Reply stopped.'));
       } finally {
+        stream('');
         window.clearInterval(timer);
         controller.current = undefined;
         tick(0);
@@ -389,7 +397,7 @@ export function ArchivePanel({
           </fieldset>
         </details>
       )}
-      <div className="panelScroll" ref={feed}>
+      <div className="panelScroll" {...scroll.feed}>
         {!chat && snapshot ? (
           <>
             {snapshot.count !== m.data.segments.length && (
@@ -606,30 +614,27 @@ export function ArchivePanel({
                 </button>
               </div>
             )}
-            <form
-              className="askBar"
-              onSubmit={(e) => {
-                e.preventDefault();
-                send();
-              }}
-            >
-              <input
-                ref={questionBox}
-                aria-label={msg('Toplantıya sor')}
-                value={question}
-                placeholder={msg('Bu toplantıya sor…')}
-                maxLength={3000}
-                disabled={disabled}
-                onChange={(e) => setQuestion(e.target.value)}
-              />
-              <button
-                className="primary"
-                aria-label={msg('Gönder')}
-                disabled={!question.trim() || disabled}
-              >
-                <Send />
-              </button>
-            </form>
+            {scroll.resume}
+            <ChatComposer
+              input={questionBox}
+              question={question}
+              set={setQuestion}
+              scope={[
+                tr('Bu toplantı', 'This meeting'),
+                modes[mode],
+                provider.name,
+              ].join(' · ')}
+              placeholder={msg('Bu toplantıya sor…')}
+              limit={3000}
+              disabled={disabled}
+              blocked={!currentModel}
+              send={() => send()}
+              stop={
+                controller.current
+                  ? () => controller.current?.abort()
+                  : undefined
+              }
+            />
           </>
         )}
       </div>

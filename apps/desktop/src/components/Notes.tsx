@@ -3,7 +3,8 @@ import { OutputLanguage } from './OutputLanguage';
 import { outputLanguage } from '../services/outputLanguage';
 import { llm, llmError } from '../services/llm';
 import { tr } from '../services/memory';
-import { useState, useEffect, useRef } from 'react';
+import { ChatAnswer } from './ChatAnswer';
+import { useState, useEffect, useRef, useDeferredValue } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { Pencil, Plus, Trash2, NotebookText } from 'lucide-react';
 import type { Meeting } from '../types';
@@ -28,7 +29,8 @@ function GenerationFields({
       <summary>{msg('Düşünme modu ve yanıt sınırları')}</summary>
       {(['live', 'summary'] as const).map((k) => {
         const current = value[k];
-        const automatic = k === 'live' && (value.autoLive ?? current.maxTokens === 2048);
+        const automatic =
+          k === 'live' && (value.autoLive ?? current.maxTokens === 2048);
         function update(fields: Partial<GenerationOptions>) {
           change({ ...value, [k]: { ...current, ...fields } });
         }
@@ -84,7 +86,11 @@ function GenerationFields({
                     change({
                       ...value,
                       autoLive: !maxTokens,
-                      live: { ...current, maxTokens: maxTokens || defaultGeneration.live.maxTokens },
+                      live: {
+                        ...current,
+                        maxTokens:
+                          maxTokens || defaultGeneration.live.maxTokens,
+                      },
                     });
                   }}
                 />
@@ -187,7 +193,13 @@ function useSettings() {
   };
 }
 
-export function NoteSettings({ back }: { back?: () => void }) {
+export function NoteSettings({
+  back,
+  prompts,
+}: {
+  back?: () => void;
+  prompts: boolean;
+}) {
   const { data, run, refresh, busy, error, resetError } = useSettings();
   const [editing, edit] = useState<Provider>();
   const [removing, remove] = useState('');
@@ -476,127 +488,193 @@ export function NoteSettings({ back }: { back?: () => void }) {
   }
   return (
     <>
-      <div className="providerRow">
-        <strong>{msg('LLM sağlayıcıları')}</strong>
-        <button disabled={busy} onClick={() => select(preset)}>
-          <Plus />
-          {msg('Sağlayıcı ekle')}
-        </button>
-      </div>
-      {!data.providers.length && (
-        <p>
-          {msg(
-            'OpenAI veya kendi sunucunu ekleyerek tamamlanan toplantılardan not oluşturabilirsin.',
+      {!prompts && (
+        <>
+          <div className="providerRow">
+            <strong>{msg('LLM sağlayıcıları')}</strong>
+            <button disabled={busy} onClick={() => select(preset)}>
+              <Plus />
+              {msg('Sağlayıcı ekle')}
+            </button>
+          </div>
+          {!data.providers.length && (
+            <p>
+              {msg(
+                'OpenAI veya kendi sunucunu ekleyerek tamamlanan toplantılardan not oluşturabilirsin.',
+              )}
+            </p>
           )}
-        </p>
+          {data.providers.map((p) => (
+            <div className="providerRow" key={p.id}>
+              {removing === p.id ? (
+                <>
+                  <span>
+                    {p.name}{' '}
+                    {msg(
+                      've varsa anahtarı silinsin mi? Kayıtlı notların korunur.',
+                    )}
+                  </span>
+                  <button disabled={busy} onClick={() => remove('')}>
+                    {msg('Vazgeç')}
+                  </button>
+                  <button
+                    className="red"
+                    disabled={busy}
+                    onClick={() =>
+                      run(async () => {
+                        await invoke('delete_note_provider', { id: p.id });
+                        remove('');
+                        await refresh();
+                      })
+                    }
+                  >
+                    {msg('Sil')}
+                  </button>
+                </>
+              ) : (
+                <>
+                  <span>
+                    <strong>{p.name}</strong> · {p.model}
+                    <small>
+                      {p.base} ·{' '}
+                      {p.hasKey ? msg('Anahtar kayıtlı') : msg('Anahtarsız')}
+                    </small>
+                  </span>
+                  <button
+                    aria-label={p.name + msg(' düzenle')}
+                    disabled={busy}
+                    onClick={() => select(p)}
+                  >
+                    <Pencil />
+                  </button>
+                  <button
+                    aria-label={p.name + msg(' sil')}
+                    disabled={busy}
+                    onClick={() => {
+                      notify('');
+                      remove(p.id);
+                    }}
+                  >
+                    <Trash2 />
+                  </button>
+                </>
+              )}
+            </div>
+          ))}
+        </>
       )}
-      {data.providers.map((p) => (
-        <div className="providerRow" key={p.id}>
-          {removing === p.id ? (
-            <>
-              <span>
-                {p.name}{' '}
-                {msg(
-                  've varsa anahtarı silinsin mi? Kayıtlı notların korunur.',
-                )}
-              </span>
-              <button disabled={busy} onClick={() => remove('')}>
-                {msg('Vazgeç')}
-              </button>
-              <button
-                className="red"
-                disabled={busy}
-                onClick={() =>
-                  run(async () => {
-                    await invoke('delete_note_provider', { id: p.id });
-                    remove('');
-                    await refresh();
-                  })
-                }
-              >
-                {msg('Sil')}
-              </button>
-            </>
-          ) : (
-            <>
-              <span>
-                <strong>{p.name}</strong> · {p.model}
-                <small>
-                  {p.base} ·{' '}
-                  {p.hasKey ? msg('Anahtar kayıtlı') : msg('Anahtarsız')}
-                </small>
-              </span>
-              <button
-                aria-label={p.name + msg(' düzenle')}
-                disabled={busy}
-                onClick={() => select(p)}
-              >
-                <Pencil />
-              </button>
-              <button
-                aria-label={p.name + msg(' sil')}
-                disabled={busy}
-                onClick={() => {
-                  notify('');
-                  remove(p.id);
-                }}
-              >
-                <Trash2 />
-              </button>
-            </>
-          )}
-        </div>
-      ))}
-      <OutputLanguage target="notes" />
-      <label>
-        {msg('Sistem talimatı · Tüm sağlayıcılar')}
-        <textarea
-          rows={6}
-          value={system}
-          onChange={(e) => {
-            setPrompt(e.target.value);
-            notify('');
-          }}
-        />
-      </label>
-      <div className="row">
-        <button
-          onClick={() => {
-            notify('');
-            setPrompt(data.defaultSystem);
-          }}
-        >
-          {msg('Varsayılana dön')}
-        </button>
-        <button
-          className="primary"
-          disabled={
-            busy || !system.trim() || system.trim() === data.systemPrompt
-          }
-          onClick={() =>
-            run(async () => {
-              await invoke('save_note_prompt', { prompt: system });
-              await refresh();
-              setPrompt(undefined);
-              notify(msg('Sistem talimatı kaydedildi.'));
-            })
-          }
-        >
-          {msg('Talimatı kaydet')}
-        </button>
-      </div>
+      {prompts && (
+        <>
+          <OutputLanguage target="notes" />
+          <label>
+            {msg('Sistem talimatı · Tüm sağlayıcılar')}
+            <textarea
+              rows={6}
+              value={system}
+              onChange={(e) => {
+                setPrompt(e.target.value);
+                notify('');
+              }}
+            />
+          </label>
+          <div className="row">
+            <button
+              onClick={() => {
+                notify('');
+                setPrompt(data.defaultSystem);
+              }}
+            >
+              {msg('Varsayılana dön')}
+            </button>
+            <button
+              className="primary"
+              disabled={
+                busy || !system.trim() || system.trim() === data.systemPrompt
+              }
+              onClick={() =>
+                run(async () => {
+                  await invoke('save_note_prompt', { prompt: system });
+                  await refresh();
+                  setPrompt(undefined);
+                  notify(msg('Sistem talimatı kaydedildi.'));
+                })
+              }
+            >
+              {msg('Talimatı kaydet')}
+            </button>
+          </div>
+        </>
+      )}
       {error || (status && <p role="status">{status}</p>)}
       {back && <button onClick={back}>{msg('Toplantı notlarına dön')}</button>}
     </>
   );
 }
 
+export function NotePreview({
+  text,
+  busy = false,
+  onChange,
+}: {
+  text: string;
+  busy?: boolean;
+  onChange?: (text: string) => void;
+}) {
+  const [editing, edit] = useState(false);
+  const preview = useDeferredValue(text);
+  return (
+    <>
+      {onChange && (
+        <div
+          className="noteTabs noteModes"
+          role="group"
+          aria-label={tr('Not görünümü', 'Note view')}
+        >
+          <button
+            type="button"
+            aria-pressed={!editing}
+            onClick={() => edit(false)}
+          >
+            {tr('Önizleme', 'Preview')}
+          </button>
+          <button
+            type="button"
+            aria-pressed={editing}
+            onClick={() => edit(true)}
+          >
+            <Pencil size={14} />
+            {tr('Düzenle', 'Edit')}
+          </button>
+        </div>
+      )}
+      {editing && onChange ? (
+        <textarea
+          autoFocus
+          aria-label={msg('Not taslağı')}
+          rows={12}
+          disabled={busy}
+          value={text}
+          onChange={(e) => onChange(e.target.value)}
+        />
+      ) : (
+        <div className="noteBody" tabIndex={0}>
+          <ChatAnswer text={preview} />
+        </div>
+      )}
+    </>
+  );
+}
+
 export function MeetingNotes({
   meeting,
+  requestClose,
+  close,
   save,
   configure,
 }: {
   meeting: Meeting;
+  requestClose: React.MutableRefObject<(() => void) | null>;
+  close: () => void;
   save: (note?: Note) => Promise<void>;
   configure: () => void;
 }) {
@@ -618,6 +696,61 @@ export function MeetingNotes({
       ? 'Summarize this meeting in a few sentences. List confirmed decisions, action items and open questions under separate headings. Include owners and deadlines where known. Omit repetition and unrelated conversation.'
       : data?.defaultUser) ??
     '';
+  const [leaving, leave] = useState(false);
+  useEffect(() => {
+    requestClose.current = () => {
+      if (busy) return;
+      if (!draft) return close();
+      leave(true);
+    };
+    return () => {
+      requestClose.current = null;
+    };
+  }, [busy, draft, close, requestClose]);
+  function commit(exit: boolean) {
+    if (!draft?.text.trim() || busy) return;
+    void run(async () => {
+      await save({ ...draft, text: draft.text.trim() });
+      setDraft(undefined);
+      showForm(false);
+      leave(false);
+      if (exit) close();
+    });
+  }
+  if (draft && leaving)
+    return (
+      <>
+        <h2>{tr('Taslak kaydedilsin mi?', 'Save your draft?')}</h2>
+        <p>{meeting.data.title}</p>
+        <p>
+          {saved
+            ? tr(
+                'Kaydedersen mevcut toplantı notunun yerini alır.',
+                'Saving replaces the current meeting notes.',
+              )
+            : tr(
+                'Kaydetmeden çıkarsan bu taslak silinir.',
+                'Leaving without saving discards your draft.',
+              )}
+        </p>
+        {error}
+        <div className="row">
+          <button autoFocus disabled={busy} onClick={() => leave(false)}>
+            {tr('Düzenlemeye dön', 'Keep editing')}
+          </button>
+          <button className="red" disabled={busy} onClick={close}>
+            {tr('Taslağı sil', 'Discard draft')}
+          </button>
+          <button
+            className="primary"
+            disabled={busy || !draft.text.trim()}
+            onClick={() => commit(true)}
+          >
+            {tr('Kaydet', 'Save')}
+          </button>
+        </div>
+      </>
+    );
   const note = draft ?? (!compose ? saved : undefined);
   return (
     <>
@@ -640,11 +773,10 @@ export function MeetingNotes({
           )}
           {draft ? (
             <>
-              <textarea
-                aria-label={msg('Not taslağı')}
-                rows={12}
-                value={draft.text}
-                onChange={(e) => setDraft({ ...draft, text: e.target.value })}
+              <NotePreview
+                text={draft.text}
+                busy={busy}
+                onChange={(text) => setDraft({ ...draft, text })}
               />
               <p>
                 {msg(
@@ -664,13 +796,7 @@ export function MeetingNotes({
                 <button
                   className="primary"
                   disabled={busy || !draft.text.trim()}
-                  onClick={() =>
-                    run(async () => {
-                      await save({ ...draft, text: draft.text.trim() });
-                      setDraft(undefined);
-                      showForm(false);
-                    })
-                  }
+                  onClick={() => commit(false)}
                 >
                   {saved
                     ? msg('Kayıtlı notu değiştir')
@@ -680,9 +806,7 @@ export function MeetingNotes({
             </>
           ) : (
             <>
-              <div className="noteBody" tabIndex={0}>
-                {note.text}
-              </div>
+              <NotePreview text={note.text} />
               {confirm ? (
                 <>
                   <p>
@@ -759,7 +883,7 @@ export function MeetingNotes({
                     <p role="status">
                       {tr('Özet hazırlanıyor…', 'Preparing summary…')}
                     </p>
-                    <div className="bubble">{partial}</div>
+                    {partial && <NotePreview text={partial} />}
                     <button onClick={() => running.current?.abort()}>
                       {tr('Durdur', 'Stop')}
                     </button>
@@ -776,6 +900,7 @@ export function MeetingNotes({
                         run(async () => {
                           const ctrl = new AbortController();
                           running.current = ctrl;
+                          stream('');
                           const text = await llm<string>(
                             {
                               kind: 'summary',

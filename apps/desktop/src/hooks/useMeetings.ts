@@ -1,3 +1,4 @@
+import { tr } from '../services/memory';
 import {
   enabled as voicesEnabled,
   speakerEdit,
@@ -29,6 +30,7 @@ export function useMeetings(
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [bundle, setBundle] = useState<string>();
   const [live, setLive] = useState(false);
   const [unsaved, setUnsaved] = useState(false);
   const [partial, setPartial] = useState({ Mic: '', System: '' });
@@ -100,6 +102,31 @@ export function useMeetings(
     };
   }, [live]);
   async function connect() {
+    listeners.current.push(
+      await listen<string>('capture-failed', ({ payload }) => {
+        const warning =
+          payload === 'Disk'
+            ? tr(
+                'Ses dosyasına yazılamadı. Disk alanını kontrol et. Transkript devam ediyor.',
+                'Cannot write audio. Check free space. Transcription continues.',
+              )
+            : tr(
+                'Mikrofon bağlantısını kontrol et.',
+                'Check your microphone connection.',
+              );
+        setError(warning);
+        const current = draft.current;
+        if (current && !current.data.issue?.includes(warning))
+          patch({
+            issue: [current.data.issue, warning].filter(Boolean).join(' '),
+          });
+      }),
+    );
+    listeners.current.push(
+      await listen('whisper-core-diarization-failed', () =>
+        setError(msg('Konuşmacı ayrımı durdu. Transkripsiyon devam ediyor.')),
+      ),
+    );
     const partials = { Mic: '', System: '' };
     const show = () => setPartial({ ...partials });
     listeners.current.push(
@@ -228,6 +255,7 @@ export function useMeetings(
         }
         localStorage.setItem('lastSource', source);
         if (target) localStorage.setItem('lastBundle', target.bundle_id);
+        setBundle(target?.bundle_id);
         put(draft.current);
         select(m.id);
         assistant.start();
@@ -236,10 +264,23 @@ export function useMeetings(
         for (const cleanup of undo.reverse())
           await cleanup().catch(console.error);
         disconnect();
+        // Capture may already have started on one channel. Retain its data.
+        patch({
+          durationMs: Date.now() - now.getTime(),
+          issue: errorMessage(e),
+        });
+        select(m.id);
+        setUnsaved(true);
+        const partial = await store.save(draft.current!, true);
         draft.current = null;
-        await store.save(m, true);
-        await store.remove(m.id);
-        await refresh();
+        setUnsaved(false);
+        if (partial.data.segments.length || store.hasAudio(partial))
+          put(partial);
+        else {
+          await store.remove(m.id);
+          select('');
+          await refresh();
+        }
         throw Error(msg('Başlatılamadı. ') + errorMessage(e));
       }
     });
@@ -252,7 +293,21 @@ export function useMeetings(
     draft.current = null;
     assistant.done(m);
     setUnsaved(false);
-    setNotice(msg('Toplantı arşive kaydedildi.'));
+    setNotice(
+      [
+        msg('Toplantı arşive kaydedildi.'),
+        m.data.segments.length
+          ? tr('Metin kaydedildi.', 'Transcript saved.')
+          : tr('Konuşma metni yok.', 'No transcript.'),
+        m.wavPath
+          ? store.hasAudio(m)
+            ? tr('Ses kaydedildi.', 'Audio saved.')
+            : tr('Ses dosyasını kontrol et.', 'Check the audio file.')
+          : '',
+      ]
+        .filter(Boolean)
+        .join(' '),
+    );
   }
   function stop() {
     return task(msg('Tamamlanıyor…'), async () => {
@@ -273,14 +328,31 @@ export function useMeetings(
       ).catch(report);
       await core('stop_stream').catch(report);
       if (off) {
-        await Promise.race([drained, new Promise((r) => setTimeout(r, 2000))]);
+        const complete = await Promise.race([
+          drained.then(() => true),
+          new Promise<boolean>((resolve) =>
+            setTimeout(() => resolve(false), 5000),
+          ),
+        ]);
+        if (!complete)
+          errors.push(
+            tr(
+              'Son transkript satırları doğrulanamadı.',
+              'Could not verify final transcript lines.',
+            ),
+          );
         off();
       }
       if (voicesEnabled() && m.data.source !== 'mic')
         await voiceSession(null).catch(report);
       if (m.wavPath) await core('stop_recording').catch(report);
       disconnect();
-      patch({ durationMs, issue: errors.join(' ') || undefined });
+      patch({
+        durationMs,
+        issue:
+          [draft.current?.data.issue, ...errors].filter(Boolean).join(' ') ||
+          undefined,
+      });
       await finish();
     });
   }
@@ -399,7 +471,21 @@ export function useMeetings(
           }),
         ),
       ),
+    ensureLanguage,
+    imported(m: Meeting) {
+      setItems((old) => store.newestFirst([m, ...old]));
+      select(m.id);
+      setNotice(tr('Toplantı içe aktarıldı.', 'Meeting imported.'));
+    },
     items,
+    bundle,
+    refresh,
+    task,
+    recover: (row: Meeting) =>
+      task(msg('Kaydediliyor…'), async () => {
+        put(await store.save(row, true));
+        setNotice(tr('Son kayıt kurtarıldı.', 'Last checkpoint recovered.'));
+      }),
     current,
     select,
     live,

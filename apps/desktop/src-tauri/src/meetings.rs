@@ -1,3 +1,5 @@
+pub mod import;
+pub mod backup;
 pub mod memory;
 pub mod notes;
 pub mod voice;
@@ -15,6 +17,7 @@ use uuid::Uuid;
 pub struct Archive {
     db: std::sync::Arc<Mutex<Connection>>,
     recordings: PathBuf,
+    _lease: std::sync::Arc<fs::File>,
 }
 type Result<T> = std::result::Result<T, String>;
 fn error(e: impl std::fmt::Display) -> String {
@@ -38,6 +41,16 @@ impl Archive {
     pub fn open(root: &Path) -> Result<Self> {
         let recordings = root.join("recordings");
         fs::create_dir_all(&recordings).map_err(error)?;
+        // A second process must never mark an ongoing recording as interrupted.
+        let lease = fs::File::options()
+            .create(true)
+            .write(true)
+            .truncate(false)
+            .open(root.join("archive.lock"))
+            .map_err(error)?;
+        lease
+            .try_lock()
+            .map_err(|_| "Archive already open".to_owned())?;
         let db = Connection::open(root.join("meetings.sqlite3")).map_err(error)?;
         db.execute_batch(
             "CREATE TABLE IF NOT EXISTS voice_vault (id INTEGER PRIMARY KEY CHECK(id=1), payload BLOB NOT NULL);
@@ -59,11 +72,13 @@ impl Archive {
         UPDATE meetings SET state='interrupted' WHERE state='live';",
         )
         .map_err(error)?;
+        import::recover(&db,&recordings)?;
         notes::init(&db)?;
         memory::init(&db)?;
         Ok(Self {
             db: std::sync::Arc::new(Mutex::new(db)),
             recordings,
+            _lease: std::sync::Arc::new(lease),
         })
     }
     fn path(&self, id: &str, dual: bool) -> Result<PathBuf> {
@@ -298,6 +313,9 @@ pub fn save_snapshot(
 #[tauri::command]
 pub fn list_meetings(archive: tauri::State<Archive>) -> Result<Vec<Entry>> {
     let db = archive.db.lock().map_err(error)?;
+    read_entries(&archive, &db)
+}
+fn read_entries(archive: &Archive, db: &Connection) -> Result<Vec<Entry>> {
     let mut stmt = db
         .prepare("SELECT id FROM meetings ORDER BY rowid DESC")
         .map_err(error)?;
@@ -470,11 +488,38 @@ mod tests {
     }
 
     #[test]
+    fn reopen_last_checkpoint_and_finish() {
+        let root = std::env::temp_dir().join(Uuid::new_v4().to_string());
+        let a = Archive::open(&root).unwrap();
+        let id = a
+            .create(serde_json::json!({"segments":[]}), false)
+            .unwrap()
+            .id;
+        let data = serde_json::json!({"segments":[{"text":"hello"}],"marks":[500]});
+        let snapshot = serde_json::json!({"version":1,"summary":"decision"});
+        a.save(id.clone(), data.clone(), false).unwrap();
+        a.snapshot(&id, Some(snapshot.clone())).unwrap();
+        drop(a);
+        let a = Archive::open(&root).unwrap();
+        let recovered = a.entry(&a.db.lock().unwrap(), id.clone()).unwrap();
+        assert!(recovered.interrupted);
+        assert_eq!(recovered.data, data);
+        assert_eq!(recovered.snapshot, Some(snapshot));
+        a.save(id.clone(), recovered.data, true).unwrap();
+        drop(a);
+        let a = Archive::open(&root).unwrap();
+        assert!(!a.entry(&a.db.lock().unwrap(), id).unwrap().interrupted);
+        drop(a);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn archive_lifecycle() {
         let root = std::env::temp_dir().join(Uuid::new_v4().to_string());
         let a = Archive::open(&root).unwrap();
         let data = serde_json::json!({"source":"both","segments":["test"]});
         let x = a.create(data.clone(), true).unwrap();
+        assert!(Archive::open(&root).is_err());
         let y = a.create(data.clone(), true).unwrap();
         assert_ne!(x.id, y.id);
         let path = x.wav_path.unwrap();
@@ -509,5 +554,109 @@ mod tests {
         assert!(a.entry(&a.db.lock().unwrap(), z.id).is_err());
         drop(a);
         fs::remove_dir_all(root).unwrap();
+    }
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "Synthetic archive load and serialization benchmark"]
+fn archive_benchmark() {
+    use std::time::Instant;
+    let root = std::env::temp_dir().join(Uuid::new_v4().to_string());
+    let a = Archive::open(&root).unwrap();
+    let segments:Vec<_>=(0..360).map(|i|serde_json::json!({"text":format!("We will review the product roadmap and schedule the next planning session number {i}."),"speaker_id":format!("speaker_{}",i%8),"channel":"System","start_ms":i*5000,"end_ms":i*5000+4800})).collect();
+    let mut db = a.db.lock().unwrap();
+    let mut n = 0;
+    for total in [100, 500, 1000] {
+        let tx = db.transaction().unwrap();
+        while n < total {
+            let data = serde_json::json!({"title":format!("Planning session {n}"), "source":"sck","language":"en","names":{},"durationMs":1800000,"createdAt":"2026-01-01T12:00:00Z","segments":segments});
+            tx.execute(
+                "INSERT INTO meetings(id,data,audio,dual,state) VALUES(?,?,0,0,'done')",
+                params![Uuid::new_v4().to_string(), data.to_string()],
+            )
+            .unwrap();
+            n += 1;
+        }
+        tx.commit().unwrap();
+        for pass in 1..=3 {
+            let t = Instant::now();
+            let rows = read_entries(&a, &db).unwrap();
+            let load = t.elapsed().as_millis();
+            let t = Instant::now();
+            let payload = serde_json::to_vec(&rows).unwrap();
+            println!(
+                "archive={} pass={} load_ms={} serialize_ms={} bytes={}",
+                total,
+                pass,
+                load,
+                t.elapsed().as_millis(),
+                payload.len()
+            );
+            assert_eq!(rows.len(), total);
+        }
+    }
+    drop(db);
+    drop(a);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "Compare candidate retrieval on a standalone synthetic database"]
+fn search_benchmark() {
+    use std::time::Instant;
+    let mut db = Connection::open("").unwrap();
+    let body = (0..360).map(|i|format!("We will review the product roadmap and schedule the next planning session number {i}.")).collect::<Vec<_>>().join("\n").to_lowercase();
+    db.execute_batch("CREATE TABLE search_docs(id INTEGER PRIMARY KEY, title TEXT, body TEXT)")
+        .unwrap();
+    let tx = db.transaction().unwrap();
+    for i in 1..=1000 {
+        tx.execute(
+            "INSERT INTO search_docs VALUES(?,?,?)",
+            params![i, format!("Planning session {i}"), body],
+        )
+        .unwrap();
+    }
+    tx.commit().unwrap();
+    let size = |db: &Connection| {
+        db.query_row(
+            "SELECT page_count * page_size FROM pragma_page_count,pragma_page_size",
+            [],
+            |r| r.get::<_, i64>(0),
+        )
+        .unwrap()
+    };
+    let base = size(&db);
+    let t = Instant::now();
+    let fts=db.execute_batch("CREATE VIRTUAL TABLE idx USING fts5(body,content='search_docs',content_rowid='id',tokenize='trigram'); INSERT INTO idx(idx) VALUES('rebuild')");
+    println!(
+        "sqlite={} base_bytes={base} index_bytes={} index_ms={} fts={fts:?}",
+        rusqlite::version(),
+        size(&db) - base,
+        t.elapsed().as_millis()
+    );
+    for (name,sql) in [
+        ("titles","SELECT id,title FROM search_docs"),
+        ("scan","SELECT id,title FROM search_docs WHERE instr(body,?1)>0"),
+        ("fts","SELECT id,title FROM search_docs WHERE id IN (SELECT rowid FROM idx WHERE idx MATCH ?1)")
+    ]{
+        if name=="fts" && fts.is_err(){continue}
+        let mut stmt=db.prepare(sql).unwrap();
+        for q in ["no-match","roadmap","number 359."]{
+            let arg=if name=="fts"{format!("\"{q}\"")}else{q.to_string()};
+            let mut times=Vec::new();
+            for _ in 0..11{
+                let t=Instant::now();
+                let mut rows=if name=="titles"{stmt.query([])}else{stmt.query([&arg])}.unwrap();
+                let mut hits=vec![];
+                while let Some(row)=rows.next().unwrap(){hits.push((row.get::<_,i64>(0).unwrap(),row.get::<_,String>(1).unwrap()));}
+                assert_eq!(hits.len(),if q=="no-match" && name!="titles"{0}else{1000});
+                times.push(t.elapsed().as_micros());
+            }
+            times.sort_unstable();
+            println!("{name} {q} median_us={}",times[5]);
+            if name=="titles"{break}
+        }
     }
 }

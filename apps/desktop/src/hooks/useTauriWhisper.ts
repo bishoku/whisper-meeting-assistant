@@ -14,7 +14,7 @@ export function useTauriWhisper() {
     localStorage.getItem('terms') || '',
   );
   const [diarizationEnabled, setDiarizationEnabled] = useState(
-    localStorage.getItem('sortformer') !== 'off',
+    (localStorage.getItem('diarization') ?? localStorage.getItem('sortformer')) !== 'off',
   );
   const [audioSource, setAudioSource] = useState<AudioSource>(
     () => (localStorage.getItem('lastSource') as AudioSource) || 'sck',
@@ -157,7 +157,7 @@ export function useTauriWhisper() {
       await invoke('load_meeting_models', { terms, enabled, language });
       loaded.current = language;
       localStorage.setItem('terms', terms);
-      localStorage.setItem('sortformer', enabled ? 'on' : 'off');
+      localStorage.setItem('diarization', enabled ? 'on' : 'off');
       setIsModelLoaded(true);
       setStatusText(msg('Model hazır'));
     } catch (err) {

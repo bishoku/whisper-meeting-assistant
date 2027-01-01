@@ -1,8 +1,14 @@
-import { msg } from '../i18n';
+import { msg, locale } from '../i18n';
 import { invoke } from '@tauri-apps/api/core';
 import { Meeting, MeetingData } from '../types';
 
-export const list = () => invoke<Meeting[]>('list_meetings');
+export function newestFirst(meetings: Meeting[]) {
+  return [...meetings].sort(
+    (a, b) => Date.parse(b.data.createdAt) - Date.parse(a.data.createdAt),
+  );
+}
+export const list = async () =>
+  newestFirst(await invoke<Meeting[]>('list_meetings'));
 export const create = (data: MeetingData, audio: boolean) =>
   invoke<Meeting>('create_meeting', { data, audio });
 export const save = ({ id, data }: Meeting, finish = false) =>
@@ -27,6 +33,8 @@ export const speakers = (m: Meeting) =>
   Array.from(new Set(m.data.segments.map((s) => s.speaker_id)));
 
 export function sourceLabel(data: MeetingData) {
+  if (data.source === 'import')
+    return locale() === 'en-US' ? 'Imported audio' : 'İçe aktarılan ses';
   if (data.source === 'mic') return msg('Mikrofon');
   if (data.source === 'both')
     return data.sourceName.replace(
